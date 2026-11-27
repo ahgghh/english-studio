@@ -1,5 +1,7 @@
 // =========================================================
-// Everyday English Studio V2.4 — 30 Real-World Reading Passages
+// Everyday English Studio V3 — 54 Real-World & Beginner Reading Passages
+// - 24 Ultra-Simple Lv.1 Entry Stories (4-6 simple words per line!)
+// - 30 Lv.2 / Lv.3 Everyday & Non-Fiction Science/World/Mystery Passages
 // Unified across 5 Genres: daily, animals, science, world, mystery
 // =========================================================
 
@@ -7,39 +9,582 @@ export const READING_GENRES = [
   {
     id: 'daily',
     label: '日常對話',
-    prompt: 'a natural, practical everyday-life 2-person conversation (home, school, meals, weekend, shopping) suitable for 7-9 year olds'
+    prompt: 'a natural, warm everyday-life conversation or home/school mini scene'
   },
   {
     id: 'animals',
     label: '動物與恐龍',
-    prompt: 'a 100% factually accurate, genuinely surprising real-world fact about dinosaurs, ocean creatures, insects, or wild animals suitable for curious 7-9 year olds'
+    prompt: 'a 100% factually accurate, fun real-world fact about dinosaurs, ocean creatures, insects, or animals'
   },
   {
     id: 'science',
     label: '太空與科學',
-    prompt: 'a 100% factually accurate, cool everyday science, weather, physics, human body, or outer space explanation suitable for 7-9 year olds'
+    prompt: 'a 100% factually accurate, cool everyday science, weather, or outer space mini fact'
   },
   {
     id: 'world',
     label: '世界與歷史',
-    prompt: 'a 100% factually accurate, intriguing real-world geography, culture, invention history, or world landmark fact suitable for 7-9 year olds'
+    prompt: 'a 100% factually accurate, kid-friendly real-world invention, food origin, or world landmark fact'
   },
   {
     id: 'mystery',
     label: '生活小謎題',
-    prompt: 'a clever real-life mini observation riddle or logic puzzle (4 clear English clue sentences where the reader uses logic to figure out an everyday object, animal, or place—NOT fantasy magic!) suitable for 7-9 year olds'
+    prompt: 'a clever real-life 4-clue mini riddle about an everyday object or animal (zero fantasy magic)'
   }
 ];
 
 export function getGenreLabel(genreId) {
-  return READING_GENRES.find((g) => g.id === genreId)?.label || '生活日常';
+  return READING_GENRES.find((g) => g.id === genreId)?.label || '日常對話';
 }
 
-export const READINGS = [
-  // ---------- UNIT 1 (a vs e) ----------
+export const LEVEL_BADGES = {
+  lv1: 'Lv.1 入門',
+  lv2: 'Lv.2 基礎',
+  lv3: 'Lv.3 進階'
+};
+
+// =========================================================
+// PART A: 24 Built-In Lv.1 Entry Passages (4-6 Simple Words/Line!)
+// Designed so beginners can decode 85%+ words by themselves!
+// =========================================================
+const LV1_READINGS = [
+  // Unit 01 (a vs e)
+  {
+    id: 'r01-lv1-daily',
+    unitId: 'u01-ae',
+    level: 'lv1',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '我的紅筆在哪裡？（入門）',
+    titleEn: 'My Red Pen',
+    focusWords: ['red', 'pen', 'bag', 'bed'],
+    lines: [
+      { en: 'I have a red bag.', zh: '我有一個紅書包。' },
+      { en: 'My bag is on the bed.', zh: '我的書包在床上。' },
+      { en: 'Where is my red pen?', zh: '我的紅筆在哪裡？' },
+      { en: 'Look! It is in my bag!', zh: '看！它在我的書包裡！' }
+    ],
+    questions: [
+      { q: 'What color is the bag?', qZh: '書包是什麼顏色？', options: ['Red', 'Blue', 'Black'], answer: 'Red' },
+      { q: 'Where is the bag?', qZh: '書包在哪裡？', options: ['On the bed', 'In a pan', 'In the car'], answer: 'On the bed' },
+      { q: 'Where is the red pen?', qZh: '紅筆在哪裡？', options: ['In the bag', 'On the cat', 'In the sky'], answer: 'In the bag' }
+    ]
+  },
+  {
+    id: 'r01-lv1-animals',
+    unitId: 'u01-ae',
+    level: 'lv1',
+    genreId: 'animals',
+    topicTag: '動物與恐龍',
+    titleZh: '我的小寵物貓（入門）',
+    titleEn: 'My Pet Cat',
+    focusWords: ['pet', 'pat', 'bed', 'bat'],
+    lines: [
+      { en: 'I have a cute pet cat.', zh: '我有一隻可愛的寵物貓。' },
+      { en: 'She sits on my soft bed.', zh: '牠坐在我軟軟的床上。' },
+      { en: 'I can pat my pet cat.', zh: '我可以輕拍我的寵物貓。' },
+      { en: 'She is not a black bat!', zh: '牠可不是一隻黑蝙蝠喔！' }
+    ],
+    questions: [
+      { q: 'What pet do I have?', qZh: '我有什麼寵物？', options: ['A cat', 'A bat', 'A pig'], answer: 'A cat' },
+      { q: 'Where does the cat sit?', qZh: '貓咪坐在哪裡？', options: ['On my bed', 'In a hot pan', 'In a shop'], answer: 'On my bed' },
+      { q: 'What can I do to my cat?', qZh: '我可以對貓咪做什麼？', options: ['Pat my cat', 'Fly away', 'Cook soup'], answer: 'Pat my cat' }
+    ]
+  },
+
+  // Unit 02 (sh / ch / th)
+  {
+    id: 'r02-lv1-daily',
+    unitId: 'u02-digraphs',
+    level: 'lv1',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '海上的大船與大魚（入門）',
+    titleEn: 'A Ship and a Fish',
+    focusWords: ['that', 'ship', 'this', 'fish', 'shell'],
+    lines: [
+      { en: 'Look at that big ship!', zh: '看那艘大船！' },
+      { en: 'The ship is on the sea.', zh: '大船在海面上。' },
+      { en: 'I see a red fish too.', zh: '我也看見一條紅色的魚。' },
+      { en: 'This pink shell is for Mom.', zh: '這個粉紅貝殼要送給媽媽。' }
+    ],
+    questions: [
+      { q: 'Where is the big ship?', qZh: '大船在哪裡？', options: ['On the sea', 'On the bed', 'In a bag'], answer: 'On the sea' },
+      { q: 'What color is the fish?', qZh: '魚是什麼顏色？', options: ['Red', 'Black', 'White'], answer: 'Red' },
+      { q: 'Who is the pink shell for?', qZh: '粉紅貝殼是要給誰的？', options: ['For Mom', 'For a dog', 'For a bat'], answer: 'For Mom' }
+    ]
+  },
+  {
+    id: 'r02-lv1-mystery',
+    unitId: 'u02-digraphs',
+    level: 'lv1',
+    genreId: 'mystery',
+    topicTag: '生活小謎題',
+    titleZh: '脆脆薄片猜一猜（入門）',
+    titleEn: 'Thin and Good!',
+    focusWords: ['thin', 'dish', 'shop', 'chip'],
+    lines: [
+      { en: 'I am very thin and round.', zh: '我又薄又圓。' },
+      { en: 'You buy me at a shop.', zh: '你在商店裡買到我。' },
+      { en: 'Put me on a clean dish.', zh: '把我放在乾淨的盤子上。' },
+      { en: 'Crunch! I am a yummy chip!', zh: '咔滋！我是好吃的洋芋片！' }
+    ],
+    questions: [
+      { q: 'How does the chip look?', qZh: '洋芋片長什麼樣子？', options: ['Thin and round', 'Big and tall', 'Wet and cold'], answer: 'Thin and round' },
+      { q: 'Where do you buy it?', qZh: '你在哪裡買到它？', options: ['At a shop', 'In a cave', 'On the moon'], answer: 'At a shop' },
+      { q: 'Where do you put it?', qZh: '你把它放在哪裡？', options: ['On a clean dish', 'On a bed', 'In a shoe'], answer: 'On a clean dish' }
+    ]
+  },
+
+  // Unit 03 (i / o / u)
+  {
+    id: 'r03-lv1-daily',
+    unitId: 'u03-iou',
+    level: 'lv1',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '大太陽下去公園（入門）',
+    titleEn: 'Run in the Sun',
+    focusWords: ['sun', 'hot', 'dog', 'run', 'cup'],
+    lines: [
+      { en: 'The sun is big and hot.', zh: '太陽又大又熱。' },
+      { en: 'My dog and I can run.', zh: '我的小狗和一起跑步。' },
+      { en: 'Now we sit in the park.', zh: '現在我們坐在公園裡。' },
+      { en: 'I drink a cup of water.', zh: '我喝了一杯水。' }
+    ],
+    questions: [
+      { q: 'How is the sun today?', qZh: '今天的太陽怎麼樣？', options: ['Big and hot', 'Cold and dark', 'Small and blue'], answer: 'Big and hot' },
+      { q: 'Who runs with me?', qZh: '誰跟我一起跑步？', options: ['My dog', 'A pink pig', 'A fish'], answer: 'My dog' },
+      { q: 'What do I drink?', qZh: '我喝了什麼？', options: ['A cup of water', 'Hot soup', 'Milk in a pan'], answer: 'A cup of water' }
+    ]
+  },
+  {
+    id: 'r03-lv1-animals',
+    unitId: 'u03-iou',
+    level: 'lv1',
+    genreId: 'animals',
+    topicTag: '動物與恐龍',
+    titleZh: '箱子上的小綠蟲（入門）',
+    titleEn: 'A Bug on a Box',
+    focusWords: ['bug', 'box', 'top', 'big'],
+    lines: [
+      { en: 'Look at this big brown box.', zh: '看看這個棕色大箱子。' },
+      { en: 'A tiny green bug is here.', zh: '這裡有一隻綠色小昆蟲。' },
+      { en: 'It sits on top of it.', zh: '牠坐在箱子最上面。' },
+      { en: 'Up, up! The bug can hop!', zh: '往上跳！小蟲會跳耶！' }
+    ],
+    questions: [
+      { q: 'What color is the tiny bug?', qZh: '小昆蟲是什麼顏色？', options: ['Green', 'Red', 'White'], answer: 'Green' },
+      { q: 'Where does the bug sit?', qZh: '小蟲坐在哪裡？', options: ['On top of the box', 'In a hot cup', 'Under a bed'], answer: 'On top of the box' },
+      { q: 'What can the bug do?', qZh: '這隻小蟲會做什麼？', options: ['It can hop', 'It can cook', 'It can drive'], answer: 'It can hop' }
+    ]
+  },
+
+  // Unit 04 (wh / ck / ng)
+  {
+    id: 'r04-lv1-animals',
+    unitId: 'u04-whckng',
+    level: 'lv1',
+    genreId: 'animals',
+    topicTag: '動物與恐龍',
+    titleZh: '池塘裡的白鴨子（入門）',
+    titleEn: 'A White Duck',
+    focusWords: ['white', 'duck', 'rock', 'wing', 'sing'],
+    lines: [
+      { en: 'I see a cute white duck.', zh: '我看見一隻可愛的白鴨子。' },
+      { en: 'It sits on a black rock.', zh: '牠坐在一顆黑石頭上。' },
+      { en: 'It has two soft white wings.', zh: '牠有兩隻柔軟的白翅膀。' },
+      { en: 'A little bird begins to sing!', zh: '一隻小鳥開始唱歌了！' }
+    ],
+    questions: [
+      { q: 'What color is the duck?', qZh: '鴨子是什麼顏色？', options: ['White', 'Pink', 'Blue'], answer: 'White' },
+      { q: 'Where does the duck sit?', qZh: '鴨子坐在哪裡？', options: ['On a black rock', 'On a clock', 'In a bag'], answer: 'On a black rock' },
+      { q: 'Who begins to sing?', qZh: '是誰開始唱歌？', options: ['A little bird', 'A big box', 'A red car'], answer: 'A little bird' }
+    ]
+  },
+  {
+    id: 'r04-lv1-science',
+    unitId: 'u04-whckng',
+    level: 'lv1',
+    genreId: 'science',
+    topicTag: '太空與科學',
+    titleZh: '大海裡的唱歌鯨魚（入門）',
+    titleEn: 'Whales Can Sing',
+    focusWords: ['whale', 'king', 'sing'],
+    lines: [
+      { en: 'A blue whale is very big.', zh: '藍鯨非常巨大。' },
+      { en: 'It is king of the sea.', zh: '牠是海洋之王。' },
+      { en: 'Did you know whales can sing?', zh: '你知道鯨魚會唱歌嗎？' },
+      { en: 'Their song goes far in water!', zh: '牠們的歌聲在水裡傳很遠！' }
+    ],
+    questions: [
+      { q: 'Where does a blue whale live?', qZh: '藍鯨住在哪裡？', options: ['In the sea', 'In a tree', 'On a hill'], answer: 'In the sea' },
+      { q: 'Is a blue whale small or big?', qZh: '藍鯨是小的還是大的？', options: ['Very big', 'Very tiny', 'Thin like paper'], answer: 'Very big' },
+      { q: 'What cool thing can whales do?', qZh: '鯨魚會做什麼很酷的事？', options: ['They can sing', 'They ride bikes', 'They eat pans'], answer: 'They can sing' }
+    ]
+  },
+
+  // Unit 05 (a / an & plurals)
+  {
+    id: 'r05-lv1-daily',
+    unitId: 'u05-articles',
+    level: 'lv1',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '早餐吃蘋果與雞蛋（入門）',
+    titleEn: 'An Apple and an Egg',
+    focusWords: ['apple', 'egg', 'dishes', 'glass'],
+    lines: [
+      { en: 'Mom has an egg for me.', zh: '媽媽準備了一顆蛋給我。' },
+      { en: 'Dad cuts a sweet red apple.', zh: '爸爸切了一顆甜紅蘋果。' },
+      { en: 'I drink a glass of milk.', zh: '我喝了一杯牛奶。' },
+      { en: 'Then I wash two white dishes!', zh: '接著我洗了兩個白盤子！' }
+    ],
+    questions: [
+      { q: 'What does Mom have for me?', qZh: '媽媽給我什麼？', options: ['An egg', 'An owl', 'An ant'], answer: 'An egg' },
+      { q: 'What is in the glass?', qZh: '玻璃杯裡裝什麼？', options: ['Milk', 'Sand', 'Pens'], answer: 'Milk' },
+      { q: 'How many dishes do I wash?', qZh: '我洗了幾個盤子？', options: ['Two dishes', 'Ten boxes', 'Zero dishes'], answer: 'Two dishes' }
+    ]
+  },
+  {
+    id: 'r05-lv1-animals',
+    unitId: 'u05-articles',
+    level: 'lv1',
+    genreId: 'animals',
+    topicTag: '動物與恐龍',
+    titleZh: '樹上的鳥巢與貓頭鷹（入門）',
+    titleEn: 'In the Nest',
+    focusWords: ['owl', 'nest', 'egg', 'ant'],
+    lines: [
+      { en: 'Look up in that tall tree.', zh: '抬頭看那棵高高的樹。' },
+      { en: 'An owl sits by a nest.', zh: '一隻貓頭鷹坐在鳥巢旁。' },
+      { en: 'Three white eggs are in it.', zh: '裡面有三顆白色的蛋。' },
+      { en: 'A small ant walks on bark.', zh: '一隻小螞蟻走在樹皮上。' }
+    ],
+    questions: [
+      { q: 'Who sits by the nest?', qZh: '誰坐在鳥巢旁邊？', options: ['An owl', 'A pig', 'A whale'], answer: 'An owl' },
+      { q: 'How many eggs are in the nest?', qZh: '巢裡有幾顆蛋？', options: ['Three eggs', 'One apple', 'Six pens'], answer: 'Three eggs' },
+      { q: 'Who walks on the tree bark?', qZh: '誰走在樹皮上？', options: ['A small ant', 'A big dog', 'A duck'], answer: 'A small ant' }
+    ]
+  },
+
+  // Unit 06 (blends)
+  {
+    id: 'r06-lv1-animals',
+    unitId: 'u06-blends',
+    level: 'lv1',
+    genreId: 'animals',
+    topicTag: '動物與恐龍',
+    titleZh: '小青蛙與紅螃蟹（入門）',
+    titleEn: 'Frog and Crab',
+    focusWords: ['frog', 'swim', 'fast', 'crab'],
+    lines: [
+      { en: 'A green frog likes wet mud.', zh: '綠青蛙喜歡濕濕的泥地。' },
+      { en: 'It can swim fast in water.', zh: '牠在水裡游得很快。' },
+      { en: 'A red crab walks on sand.', zh: '紅螃蟹在沙灘上走路。' },
+      { en: 'Stop! Do not step on it!', zh: '停！不要踩到牠喔！' }
+    ],
+    questions: [
+      { q: 'What can the green frog do?', qZh: '綠青蛙會做什麼？', options: ['Swim fast in water', 'Fly to space', 'Play a drum'], answer: 'Swim fast in water' },
+      { q: 'Where does the red crab walk?', qZh: '紅螃蟹走在哪裡？', options: ['On sand', 'On my desk', 'On a bed'], answer: 'On sand' },
+      { q: 'Why do we stop?', qZh: '為什麼我們要停下來？', options: ['Not to step on the crab', 'To eat a pan', 'To wash a car'], answer: 'Not to step on the crab' }
+    ]
+  },
+  {
+    id: 'r06-lv1-daily',
+    unitId: 'u06-blends',
+    level: 'lv1',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '打鼓拍拍手（入門）',
+    titleEn: 'Clap and Drum',
+    focusWords: ['drum', 'clap', 'stop', 'desk'],
+    lines: [
+      { en: 'Sean has a cute toy drum.', zh: 'Sean 有一個可愛的玩具鼓。' },
+      { en: 'Tap, tap! He hits the drum.', zh: '咚、咚！他敲著小鼓。' },
+      { en: 'Kadrian can clap with the beat.', zh: 'Kadrian 跟著節拍一起拍手。' },
+      { en: 'Now stop and clean the desk!', zh: '現在停下來整理書桌吧！' }
+    ],
+    questions: [
+      { q: 'What toy does Sean have?', qZh: 'Sean 有什麼玩具？', options: ['A toy drum', 'A red ship', 'A kite'], answer: 'A toy drum' },
+      { q: 'What does Kadrian do?', qZh: 'Kadrian 做了什麼？', options: ['Clap with the beat', 'Sleep in bed', 'Swim in sea'], answer: 'Clap with the beat' },
+      { q: 'What do they clean at the end?', qZh: '最後他們整理了什麼？', options: ['The desk', 'The moon', 'A cave'], answer: 'The desk' }
+    ]
+  },
+
+  // Unit 07 (Magic E)
+  {
+    id: 'r07-lv1-daily',
+    unitId: 'u07-magice',
+    level: 'lv1',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '湖邊放風箏與吃蛋糕（入門）',
+    titleEn: 'A Kite by the Lake',
+    focusWords: ['bike', 'lake', 'kite', 'home', 'cake'],
+    lines: [
+      { en: 'I ride my bike with Dad.', zh: '我和爸爸一起騎腳踏車。' },
+      { en: 'We fly a kite by the lake.', zh: '我們在湖邊放風箏。' },
+      { en: 'At five, we ride back home.', zh: '五點時，我們騎車回家。' },
+      { en: 'Yum! Mom made a nice cake!', zh: '真好吃！媽媽做了美味蛋糕！' }
+    ],
+    questions: [
+      { q: 'Where do they fly a kite?', qZh: '他們在哪裡放風箏？', options: ['By the lake', 'In the kitchen', 'Under the bed'], answer: 'By the lake' },
+      { q: 'How do they go home?', qZh: '他們怎麼回家的？', options: ['Ride bikes', 'By ship', 'Swim home'], answer: 'Ride bikes' },
+      { q: 'What did Mom make at home?', qZh: '媽媽在家做了什麼？', options: ['A nice cake', 'A cold cube', 'A red cape'], answer: 'A nice cake' }
+    ]
+  },
+  {
+    id: 'r07-lv1-world',
+    unitId: 'u07-magice',
+    level: 'lv1',
+    genreId: 'world',
+    topicTag: '世界與歷史',
+    titleZh: '博物館裡的大骨頭（入門）',
+    titleEn: 'A Big Bone',
+    focusWords: ['bone', 'time', 'nose'],
+    lines: [
+      { en: 'Look at this old white bone.', zh: '看看這根古老的白骨頭。' },
+      { en: 'It came from a big dinosaur!', zh: '它來自一隻大恐龍！' },
+      { en: 'Long ago, it turned to stone.', zh: '好久以前，它變成了石頭。' },
+      { en: 'Do not touch with your nose!', zh: '別用鼻子去碰它喔！' }
+    ],
+    questions: [
+      { q: 'Where did the big bone come from?', qZh: '這根大骨頭來自哪裡？', options: ['A big dinosaur', 'A tiny bug', 'A small ant'], answer: 'A big dinosaur' },
+      { q: 'What did the bone turn into?', qZh: '骨頭變成了什麼？', options: ['Stone', 'Cake', 'Paper'], answer: 'Stone' },
+      { q: 'Should you touch it?', qZh: '你應該去碰它嗎？', options: ['No, do not touch', 'Yes, bite it', 'Take it home'], answer: 'No, do not touch' }
+    ]
+  },
+
+  // Unit 08 (Be + Adj)
+  {
+    id: 'r08-lv1-daily',
+    unitId: 'u08-be-adj',
+    level: 'lv1',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '洗手準備喝熱湯（入門）',
+    titleEn: 'Warm Soup',
+    focusWords: ['cold', 'warm', 'clean', 'ready'],
+    lines: [
+      { en: 'It is cold outside today.', zh: '今天外面好冷。' },
+      { en: 'Mom has a pot of soup.', zh: '媽媽煮了一鍋湯。' },
+      { en: 'The soup is nice and warm.', zh: '這鍋湯又香又暖和。' },
+      { en: 'My hands are clean and ready!', zh: '我的手洗乾淨、準備好了！' }
+    ],
+    questions: [
+      { q: 'How is it outside today?', qZh: '今天外面天氣怎樣？', options: ['It is cold', 'It is super hot', 'It is loud'], answer: 'It is cold' },
+      { q: 'How is Mom’s soup?', qZh: '媽媽煮的湯怎麼樣？', options: ['Nice and warm', 'Hard like rock', 'Cold like ice'], answer: 'Nice and warm' },
+      { q: 'Are my hands clean?', qZh: '我的手乾淨了嗎？', options: ['Yes, clean and ready', 'No, full of mud', 'Not yet'], answer: 'Yes, clean and ready' }
+    ]
+  },
+  {
+    id: 'r08-lv1-mystery',
+    unitId: 'u08-be-adj',
+    level: 'lv1',
+    genreId: 'mystery',
+    topicTag: '生活小謎題',
+    titleZh: '又軟又安靜：我是誰？（入門）',
+    titleEn: 'Soft and Quiet',
+    focusWords: ['soft', 'hard', 'quiet', 'tall'],
+    lines: [
+      { en: 'I am soft, not hard.', zh: '我軟軟的，一點也不硬。' },
+      { en: 'I sit on your cozy bed.', zh: '我放在你舒服的床上。' },
+      { en: 'The room is dark and quiet.', zh: '房間裡又暗又安靜。' },
+      { en: 'Rest your head on me now!', zh: '現在把頭靠在我上面睡覺吧！' }
+    ],
+    questions: [
+      { q: 'Is it soft or hard?', qZh: '它是軟的還是硬的？', options: ['It is soft', 'It is hard', 'It is loud'], answer: 'It is soft' },
+      { q: 'Where does it sit?', qZh: '它放在哪裡？', options: ['On your bed', 'In the rain', 'In a pond'], answer: 'On your bed' },
+      { q: 'What is this soft thing?', qZh: '這個軟軟的東西是什麼？', options: ['A pillow (枕頭)', 'A hard rock', 'A bicycle'], answer: 'A pillow (枕頭)' }
+    ]
+  },
+
+  // Unit 09 (Vowel Teams)
+  {
+    id: 'r09-lv1-daily',
+    unitId: 'u09-teams',
+    level: 'lv1',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '穿雨衣看小船（入門）',
+    titleEn: 'In the Rain',
+    focusWords: ['rain', 'coat', 'boat', 'sea', 'tree'],
+    lines: [
+      { en: 'Oh, I see rain today!', zh: '喔，今天下雨了！' },
+      { en: 'I put on my yellow coat.', zh: '我穿上我的黃色外套。' },
+      { en: 'A green leaf falls from a tree.', zh: '一片綠葉從樹上飄下來。' },
+      { en: 'Look! A boat is on the sea.', zh: '看！海面上有一艘小船。' }
+    ],
+    questions: [
+      { q: 'What do I put on in the rain?', qZh: '下雨天我穿上了什麼？', options: ['My yellow coat', 'A paper hat', 'One sock'], answer: 'My yellow coat' },
+      { q: 'What falls from the tree?', qZh: '什麼從樹上掉下來？', options: ['A green leaf', 'White snow', 'A train'], answer: 'A green leaf' },
+      { q: 'What is on the sea?', qZh: '海面上有什麼？', options: ['A boat', 'A bed', 'A desk'], answer: 'A boat' }
+    ]
+  },
+  {
+    id: 'r09-lv1-science',
+    unitId: 'u09-teams',
+    level: 'lv1',
+    genreId: 'science',
+    topicTag: '太空與科學',
+    titleZh: '綠葉怎麼吃陽光？（入門）',
+    titleEn: 'A Green Leaf',
+    focusWords: ['tree', 'leaf', 'rain', 'snow'],
+    lines: [
+      { en: 'A tall tree has many leaves.', zh: '大樹上有好多葉子。' },
+      { en: 'Each green leaf loves the sun.', zh: '每一片綠葉都愛太陽。' },
+      { en: 'Rain gives the tree clean water.', zh: '雨水給大樹乾淨的水分。' },
+      { en: 'Sun and water help trees grow!', zh: '陽光和水幫助大樹長大！' }
+    ],
+    questions: [
+      { q: 'What does each green leaf love?', qZh: '每一片綠葉都喜歡什麼？', options: ['The sun', 'Hot soup', 'A fast train'], answer: 'The sun' },
+      { q: 'What gives the tree clean water?', qZh: '什麼給大樹乾淨的水？', options: ['Rain', 'A coat', 'A bone'], answer: 'Rain' },
+      { q: 'What helps trees grow?', qZh: '什麼幫助大樹長大？', options: ['Sun and water', 'Candy and cake', 'Toys and pens'], answer: 'Sun and water' }
+    ]
+  },
+
+  // Unit 10 (can / can't)
+  {
+    id: 'r10-lv1-animals',
+    unitId: 'u10-can',
+    level: 'lv1',
+    genreId: 'animals',
+    topicTag: '動物與恐龍',
+    titleZh: '企鵝會不會飛？（入門）',
+    titleEn: 'Can Penguins Fly?',
+    focusWords: ['fly', 'jump', 'see'],
+    lines: [
+      { en: 'A penguin is a black-and-white bird.', zh: '企鵝是黑白相間的鳥。' },
+      { en: 'Can a penguin fly up high?', zh: '企鵝能不能飛上高空？' },
+      { en: 'No, it cannot fly at all!', zh: '不，牠完全不會飛！' },
+      { en: 'But it can swim and jump!', zh: '但牠會游泳也會跳躍！' }
+    ],
+    questions: [
+      { q: 'Is a penguin a bird?', qZh: '企鵝是不是鳥類？', options: ['Yes, a bird', 'No, a bug', 'No, a tree'], answer: 'Yes, a bird' },
+      { q: 'Can a penguin fly in the sky?', qZh: '企鵝會在天空飛嗎？', options: ['No, it cannot fly', 'Yes, very high', 'Only at night'], answer: 'No, it cannot fly' },
+      { q: 'What can a penguin do?', qZh: '企鵝會做什麼？', options: ['Swim and jump', 'Cook eggs', 'Draw maps'], answer: 'Swim and jump' }
+    ]
+  },
+  {
+    id: 'r10-lv1-daily',
+    unitId: 'u10-can',
+    level: 'lv1',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '我們一起幫忙！（入門）',
+    titleEn: 'We Can Help',
+    focusWords: ['cook', 'carry', 'draw', 'share'],
+    lines: [
+      { en: 'Dad can cook eggs in a pan.', zh: '爸爸會用平底鍋煎蛋。' },
+      { en: 'I can carry my school bag.', zh: '我會自己揹書包。' },
+      { en: 'My sister can draw a cat.', zh: '姊姊會畫一隻貓咪。' },
+      { en: 'We can share a sweet cake!', zh: '我們可以一起分享甜蛋糕！' }
+    ],
+    questions: [
+      { q: 'What can Dad cook?', qZh: '爸爸會煮什麼？', options: ['Eggs in a pan', 'Rocks in a box', 'Paper boats'], answer: 'Eggs in a pan' },
+      { q: 'What can my sister draw?', qZh: '姊姊會畫什麼？', options: ['A cat', 'A loud storm', 'Nothing'], answer: 'A cat' },
+      { q: 'What can we share together?', qZh: '我們可以一起分享什麼？', options: ['A sweet cake', 'A cold rain', 'A tooth'], answer: 'A sweet cake' }
+    ]
+  },
+
+  // Unit 11 (R-controlled)
+  {
+    id: 'r11-lv1-science',
+    unitId: 'u11-rcontrol',
+    level: 'lv1',
+    genreId: 'science',
+    topicTag: '太空與科學',
+    titleZh: '夜空裡的亮星星（入門）',
+    titleEn: 'A Bright Star',
+    focusWords: ['dark', 'star', 'north', 'earth'],
+    lines: [
+      { en: 'At night, the sky gets dark.', zh: '到了晚上，天空變暗了。' },
+      { en: 'Look up! I see a star.', zh: '抬頭看！我看見一顆星星。' },
+      { en: 'The North Star shines up high.', zh: '北極星在高空閃耀。' },
+      { en: 'It shines far above our Earth!', zh: '它在地球遠遠的上方發光！' }
+    ],
+    questions: [
+      { q: 'When does the sky get dark?', qZh: '天空什麼時候會變暗？', options: ['At night', 'At noon', 'At breakfast'], answer: 'At night' },
+      { q: 'What shines up high?', qZh: '什麼在高空閃耀？', options: ['The North Star', 'A silver fork', 'A red car'], answer: 'The North Star' },
+      { q: 'Where do we live?', qZh: '我們住在哪顆星球上？', options: ['On Earth', 'On the sun', 'On a star'], answer: 'On Earth' }
+    ]
+  },
+  {
+    id: 'r11-lv1-animals',
+    unitId: 'u11-rcontrol',
+    level: 'lv1',
+    genreId: 'animals',
+    topicTag: '動物與恐龍',
+    titleZh: '大恐龍的尖牙齒（入門）',
+    titleEn: 'Sharp Teeth!',
+    focusWords: ['sharp', 'bird', 'first'],
+    lines: [
+      { en: 'T-Rex was a very big dinosaur.', zh: '暴龍是非常巨大的恐龍。' },
+      { en: 'It had sixty big sharp teeth!', zh: '牠有六十顆又大又尖的牙齒！' },
+      { en: 'Today, no T-Rex walks here.', zh: '今天已經沒有暴龍在這裡走了。' },
+      { en: 'Small birds are its cousins now!', zh: '現在的小鳥竟然是牠的親戚！' }
+    ],
+    questions: [
+      { q: 'How many sharp teeth did T-Rex have?', qZh: '暴龍有幾顆尖牙齒？', options: ['Sixty', 'Two', 'Zero'], answer: 'Sixty' },
+      { q: 'Does T-Rex walk here today?', qZh: '暴龍今天還在路上走嗎？', options: ['No', 'Yes, at school', 'Yes, in shops'], answer: 'No' },
+      { q: 'Which animal is its cousin now?', qZh: '現在哪種動物是牠的親戚？', options: ['Small birds', 'Pink pigs', 'Tiny bugs'], answer: 'Small birds' }
+    ]
+  },
+
+  // Unit 12 (oo / ou / oi)
+  {
+    id: 'r12-lv1-daily',
+    unitId: 'u12-diphthongs',
+    level: 'lv1',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '在家看書與白雲（入門）',
+    titleEn: 'A Book and a Cloud',
+    focusWords: ['house', 'book', 'moon', 'cloud', 'point'],
+    lines: [
+      { en: 'I sit in my warm house.', zh: '我坐在溫暖的家裡。' },
+      { en: 'I read a fun space book.', zh: '我看一本有趣的太空書。' },
+      { en: 'I point at a white cloud.', zh: '我指著窗外的一朵白雲。' },
+      { en: 'Soon the round moon comes out!', zh: '不久圓圓的月亮出來了！' }
+    ],
+    questions: [
+      { q: 'What book do I read?', qZh: '我在看什麼書？', options: ['A space book', 'A math test', 'A menu'], answer: 'A space book' },
+      { q: 'What do I point at?', qZh: '我指著什麼？', options: ['A white cloud', 'A wood box', 'A gold coin'], answer: 'A white cloud' },
+      { q: 'What comes out soon?', qZh: '什麼很快出來了？', options: ['The round moon', 'A loud train', 'Hot snow'], answer: 'The round moon' }
+    ]
+  },
+  {
+    id: 'r12-lv1-science',
+    unitId: 'u12-diphthongs',
+    level: 'lv1',
+    genreId: 'science',
+    topicTag: '太空與科學',
+    titleZh: '安靜無聲的月球（入門）',
+    titleEn: 'Quiet on the Moon',
+    focusWords: ['moon', 'cloud', 'sound', 'noise'],
+    lines: [
+      { en: 'The moon has no blue sky.', zh: '月球上沒有藍天。' },
+      { en: 'There is no rain or cloud.', zh: '那裡沒有雨也沒有雲。' },
+      { en: 'The moon has no air too.', zh: '月球上也沒有空氣。' },
+      { en: 'So you hear zero sound there!', zh: '所以在那裡完全聽不到聲音！' }
+    ],
+    questions: [
+      { q: 'Is there rain on the moon?', qZh: '月球上有沒有下雨？', options: ['No rain or cloud', 'Yes, every day', 'Lots of snow'], answer: 'No rain or cloud' },
+      { q: 'Does the moon have air?', qZh: '月球上有空氣嗎？', options: ['No air', 'Lots of wind', 'Warm soup'], answer: 'No air' },
+      { q: 'Can you hear sound on the moon?', qZh: '在月球上聽得到聲音嗎？', options: ['Zero sound', 'Loud drums', 'Whale songs'], answer: 'Zero sound' }
+    ]
+  }
+];
+
+// =========================================================
+// PART B: 30 Lv.2 / Lv.3 Everyday & Non-Fiction Passages
+// =========================================================
+const STANDARD_READINGS = [
   {
     id: 'r01-daily',
     unitId: 'u01-ae',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '出門前找紅筆與書包',
@@ -60,6 +605,7 @@ export const READINGS = [
   {
     id: 'r01-fact',
     unitId: 'u01-ae',
+    level: 'lv2',
     genreId: 'animals',
     topicTag: '動物與恐龍',
     titleZh: '為什麼蝙蝠要倒掛著睡覺？',
@@ -80,6 +626,7 @@ export const READINGS = [
   {
     id: 'r01-mystery',
     unitId: 'u01-ae',
+    level: 'lv2',
     genreId: 'mystery',
     topicTag: '生活小謎題',
     titleZh: '廚房裡的神秘猜謎：我是誰？',
@@ -98,10 +645,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 2 (sh / ch / th) ----------
   {
     id: 'r02-daily',
     unitId: 'u02-digraphs',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '海邊小店與貝殼步道',
@@ -122,6 +669,7 @@ export const READINGS = [
   {
     id: 'r02-fact',
     unitId: 'u02-digraphs',
+    level: 'lv3',
     genreId: 'animals',
     topicTag: '動物與恐龍',
     titleZh: '深海裡自己會發光的魚',
@@ -142,6 +690,7 @@ export const READINGS = [
   {
     id: 'r02-world',
     unitId: 'u02-digraphs',
+    level: 'lv3',
     genreId: 'world',
     topicTag: '世界與歷史',
     titleZh: '洋芋片竟然是廚師生氣發明的？',
@@ -162,6 +711,7 @@ export const READINGS = [
   {
     id: 'r02-mystery',
     unitId: 'u02-digraphs',
+    level: 'lv3',
     genreId: 'mystery',
     topicTag: '生活小謎題',
     titleZh: '沙灘上的線索：誰住在裡面？',
@@ -180,10 +730,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 3 (i / o / u) ----------
   {
     id: 'r03-daily',
     unitId: 'u03-iou',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '小心熱湯與溫開水',
@@ -204,6 +754,7 @@ export const READINGS = [
   {
     id: 'r03-fact',
     unitId: 'u03-iou',
+    level: 'lv3',
     genreId: 'science',
     topicTag: '太空與科學',
     titleZh: '太陽為什麼這麼熱？',
@@ -222,10 +773,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 4 (wh / ck / ng) ----------
   {
     id: 'r04-daily',
     unitId: 'u04-whckng',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '看時鐘準備出門',
@@ -246,6 +797,7 @@ export const READINGS = [
   {
     id: 'r04-fact',
     unitId: 'u04-whckng',
+    level: 'lv3',
     genreId: 'animals',
     topicTag: '動物與恐龍',
     titleZh: '比恐龍還巨大的藍鯨',
@@ -266,6 +818,7 @@ export const READINGS = [
   {
     id: 'r04-world',
     unitId: 'u04-whckng',
+    level: 'lv3',
     genreId: 'world',
     topicTag: '世界與歷史',
     titleZh: '倫敦大笨鐘其實不是鐘塔的名字？',
@@ -284,10 +837,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 5 (a / an & plurals) ----------
   {
     id: 'r05-daily',
     unitId: 'u05-articles',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '幫忙收拾與準備水果',
@@ -308,6 +861,7 @@ export const READINGS = [
   {
     id: 'r05-fact',
     unitId: 'u05-articles',
+    level: 'lv3',
     genreId: 'animals',
     topicTag: '動物與恐龍',
     titleZh: '恐龍蛋與恐龍寶寶的巢',
@@ -326,10 +880,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 6 (blends) ----------
   {
     id: 'r06-daily',
     unitId: 'u06-blends',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '過馬路與整理書桌',
@@ -350,6 +904,7 @@ export const READINGS = [
   {
     id: 'r06-fact',
     unitId: 'u06-blends',
+    level: 'lv3',
     genreId: 'animals',
     topicTag: '動物與恐龍',
     titleZh: '小小青蛙為什麼能跳那麼遠？',
@@ -368,10 +923,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 7 (Magic E) ----------
   {
     id: 'r07-daily',
     unitId: 'u07-magice',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '週末湖邊騎車與放風箏',
@@ -392,6 +947,7 @@ export const READINGS = [
   {
     id: 'r07-fact',
     unitId: 'u07-magice',
+    level: 'lv3',
     genreId: 'animals',
     topicTag: '動物與恐龍',
     titleZh: '恐龍骨頭怎麼變成化石？',
@@ -410,10 +966,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 8 (Be + Adj) ----------
   {
     id: 'r08-daily',
     unitId: 'u08-be-adj',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '出門前看天氣選衣服',
@@ -434,6 +990,7 @@ export const READINGS = [
   {
     id: 'r08-fact',
     unitId: 'u08-be-adj',
+    level: 'lv3',
     genreId: 'animals',
     topicTag: '動物與恐龍',
     titleZh: '貓頭鷹為什麼飛起來完全無聲？',
@@ -452,10 +1009,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 9 (Vowel Teams) ----------
   {
     id: 'r09-daily',
     unitId: 'u09-teams',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '雨天搭火車與刷牙睡覺',
@@ -476,6 +1033,7 @@ export const READINGS = [
   {
     id: 'r09-fact',
     unitId: 'u09-teams',
+    level: 'lv3',
     genreId: 'science',
     topicTag: '太空與科學',
     titleZh: '那麼重的鋼鐵大船為什麼不會沉？',
@@ -496,6 +1054,7 @@ export const READINGS = [
   {
     id: 'r09-world',
     unitId: 'u09-teams',
+    level: 'lv3',
     genreId: 'world',
     topicTag: '世界與歷史',
     titleZh: '日本子彈列車與鳥嘴的秘密',
@@ -514,10 +1073,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 10 (can / can't) ----------
   {
     id: 'r10-daily',
     unitId: 'u10-can',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '週末我們一起幫忙做什麼？',
@@ -538,6 +1097,7 @@ export const READINGS = [
   {
     id: 'r10-fact',
     unitId: 'u10-can',
+    level: 'lv3',
     genreId: 'animals',
     topicTag: '動物與恐龍',
     titleZh: '獵豹與企鵝的超能力對決',
@@ -556,10 +1116,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 11 (R-controlled) ----------
   {
     id: 'r11-daily',
     unitId: 'u11-rcontrol',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '暴風雨過後的星空',
@@ -580,6 +1140,7 @@ export const READINGS = [
   {
     id: 'r11-fact',
     unitId: 'u11-rcontrol',
+    level: 'lv3',
     genreId: 'animals',
     topicTag: '動物與恐龍',
     titleZh: '暴龍的鋒利牙齒與現代鳥類',
@@ -600,6 +1161,7 @@ export const READINGS = [
   {
     id: 'r11-mystery',
     unitId: 'u11-rcontrol',
+    level: 'lv3',
     genreId: 'mystery',
     topicTag: '生活小謎題',
     titleZh: '探險家的神奇指針：它是什麼？',
@@ -618,10 +1180,10 @@ export const READINGS = [
     ]
   },
 
-  // ---------- UNIT 12 (oo / ou / oi) ----------
   {
     id: 'r12-daily',
     unitId: 'u12-diphthongs',
+    level: 'lv2',
     genreId: 'daily',
     topicTag: '日常對話',
     titleZh: '看書、雲朵與窗外聲響',
@@ -642,6 +1204,7 @@ export const READINGS = [
   {
     id: 'r12-fact',
     unitId: 'u12-diphthongs',
+    level: 'lv3',
     genreId: 'science',
     topicTag: '太空與科學',
     titleZh: '月球上的腳印為什麼永遠不會消失？',
@@ -661,8 +1224,17 @@ export const READINGS = [
   }
 ];
 
-export function getReadingsForUnit(unitId) {
-  return READINGS.filter((r) => r.unitId === unitId);
+export const READINGS = [...LV1_READINGS, ...STANDARD_READINGS];
+
+export function getReadingsForUnit(unitId, preferredLevel = 'lv1') {
+  const list = READINGS.filter((r) => r.unitId === unitId);
+  const rank = (lvl) => {
+    if (lvl === preferredLevel) return 0;
+    if (preferredLevel === 'lv1') return lvl === 'lv2' ? 1 : 2;
+    if (preferredLevel === 'lv2') return lvl === 'lv1' ? 1 : 2;
+    return lvl === 'lv2' ? 1 : 2;
+  };
+  return [...list].sort((a, b) => rank(a.level || 'lv2') - rank(b.level || 'lv2'));
 }
 
 export function getReadingById(id) {

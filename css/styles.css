@@ -1549,3 +1549,422 @@ body.hide-coplay .parent-tip-strip {
     font-size: 1.05rem;
   }
 }
+
+
+/* =========================================================
+   V3 Additions: Kid Level/Voice Strip, Star Time Vault & VFX
+   ========================================================= */
+
+.metric-chip-vault {
+  background: var(--star-soft);
+  border-color: #E7CE9B;
+  color: #6B470B;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.metric-chip-vault:hover {
+  border-color: var(--star-gold);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-xs);
+}
+
+.metric-chip-vault.vault-pulse {
+  animation: vault-chip-bounce 0.65s ease;
+}
+
+@keyframes vault-chip-bounce {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.16); box-shadow: 0 0 0 6px rgba(199, 138, 39, 0.22); }
+  100% { transform: scale(1); }
+}
+
+.metric-chip-subtle {
+  background: var(--bg-page);
+  color: var(--ink-secondary);
+}
+
+.nav-btn-unlock {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.launcher-vault-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--star-soft);
+  border: 1px solid #E7CE9B;
+  color: #7D5410;
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.btn-vault-home {
+  background: var(--star-soft);
+  border: 1px solid #E5CA93;
+  color: #704B0C;
+  font-weight: 700;
+}
+
+.btn-vault-home:hover {
+  border-color: var(--star-gold);
+  filter: brightness(0.98);
+}
+
+.kid-control-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.kid-control-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.kid-control-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+/* Star Time Vault Receipt Banner on Practice Completion */
+.vault-receipt-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: var(--star-soft);
+  border: 1px solid #E6CB94;
+  color: #5C3D09;
+  text-align: left;
+  max-width: 560px;
+}
+
+.vault-receipt-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--star-gold);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.15rem;
+  flex-shrink: 0;
+}
+
+/* Star Time Vault Modal */
+.vault-hero-card {
+  padding: 22px 24px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(145deg, #FBF6EA 0%, #F5ECDA 100%);
+  border: 1px solid #E4CA96;
+}
+
+.vault-hero-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.vault-hero-eyebrow {
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #8A611B;
+}
+
+.vault-hero-number {
+  font-family: var(--font-en);
+  font-size: 2.9rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #5E3F0A;
+  margin: 4px 0 6px;
+}
+
+.vault-hero-number span {
+  color: var(--star-gold);
+  font-size: 2.3rem;
+}
+
+.vault-hero-sub {
+  font-size: 0.86rem;
+  color: #6E562E;
+  max-width: 400px;
+}
+
+.vault-mini-metrics {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vault-mini-box {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid rgba(199, 138, 39, 0.25);
+  display: flex;
+  flex-direction: column;
+  min-width: 96px;
+}
+
+.vault-mini-box span {
+  font-size: 0.74rem;
+  color: #7B6339;
+  font-weight: 600;
+}
+
+.vault-mini-box strong {
+  font-size: 1.12rem;
+  color: #4D3306;
+  margin-top: 2px;
+}
+
+.vault-milestone-bar-wrap {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(199, 138, 39, 0.24);
+  color: #5E3F0A;
+}
+
+.vault-progress-track {
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  overflow: hidden;
+}
+
+.vault-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #C78A27, #DF9F35);
+  transition: width 0.35s ease;
+}
+
+.vault-stamps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 10px;
+}
+
+.vault-stamp-card {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-page);
+  text-align: left;
+}
+
+.vault-stamp-card.unlocked {
+  background: #FCF7EC;
+  border-color: #E4CA96;
+}
+
+.vault-stamp-card.locked {
+  opacity: 0.62;
+}
+
+.vault-stamp-seal {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  margin-bottom: 6px;
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+}
+
+.vault-stamp-card.unlocked .vault-stamp-seal {
+  background: var(--star-gold);
+  color: #FFFFFF;
+}
+
+.vault-stamp-title {
+  font-weight: 800;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+
+.vault-stamp-req {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--star-gold);
+  margin: 2px 0 4px;
+}
+
+.vault-stamp-desc {
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.vault-parent-box {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+}
+
+.vault-wishes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vault-wish-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #FCF7EC;
+  border: 1px solid #E8D1A2;
+  font-size: 0.88rem;
+  flex-wrap: wrap;
+}
+
+.passbook-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.passbook-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.passbook-row:last-child {
+  border-bottom: none;
+}
+
+.passbook-row.bonus {
+  background: #FAFDFB;
+}
+
+.passbook-row.wish {
+  background: #FCF8EE;
+}
+
+.passbook-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.passbook-tag {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.passbook-label {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.passbook-date {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.passbook-amount {
+  font-family: var(--font-en);
+  font-weight: 800;
+  font-size: 0.96rem;
+  color: var(--star-gold);
+  white-space: nowrap;
+}
+
+.passbook-amount.wish-amt {
+  color: var(--primary);
+}
+
+/* Celebration Star Particles & Deposit Float */
+.vfx-celebration-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.vfx-star-particle {
+  position: absolute;
+  font-size: 1.35rem;
+  color: var(--star-gold);
+  text-shadow: 0 2px 8px rgba(199, 138, 39, 0.35);
+  opacity: 0;
+  animation: star-fly-to-vault 1.05s cubic-bezier(0.22, 0.8, 0.32, 1) forwards;
+}
+
+@keyframes star-fly-to-vault {
+  0% {
+    opacity: 0;
+    transform: translate(0, 14px) scale(0.5) rotate(0deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(0, -18px) scale(1.25) rotate(22deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) scale(0.45) rotate(140deg);
+  }
+}
+
+.vault-deposit-float {
+  position: fixed;
+  transform: translateX(-50%);
+  z-index: 125;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: #5E3F0A;
+  color: #FFFDF8;
+  font-size: 0.82rem;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+  animation: deposit-float-fade 1.75s ease forwards;
+}
+
+@keyframes deposit-float-fade {
+  0% { opacity: 0; transform: translate(-50%, 6px); }
+  18% { opacity: 1; transform: translate(-50%, 0); }
+  80% { opacity: 1; transform: translate(-50%, -4px); }
+  100% { opacity: 0; transform: translate(-50%, -12px); }
+}

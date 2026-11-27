@@ -1,4 +1,5 @@
-const CACHE_NAME = 'english-studio-v2.5.0';
+const CACHE_NAME = 'english-studio-v3.0.0';
+const AUDIO_CACHE_NAME = 'english-studio-static-voices-v3';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -6,10 +7,12 @@ const STATIC_ASSETS = [
   './assets/icon.svg',
   './css/styles.css',
   './js/app.js',
+  './js/vault.js',
   './js/storage.js',
   './js/audio.js',
   './js/openrouter.js',
   './js/parentPanel.js',
+  './js/curriculum/audioManifest.js',
   './js/curriculum/phonics.js',
   './js/curriculum/units.js',
   './js/curriculum/readings.js',
@@ -29,7 +32,16 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter(
+            (k) =>
+              k !== CACHE_NAME &&
+              k !== AUDIO_CACHE_NAME &&
+              k !== 'english-studio-persist-state-v3'
+          )
+          .map((k) => caches.delete(k))
+      )
     )
   );
   self.clients.claim();
@@ -38,7 +50,24 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
-  // Network-first so GitHub Pages updates appear immediately on first load; fallback to cache offline
+
+  // Immutable content-hashed static MP3 human voices: Cache-First for 0ms instant & offline playback!
+  if (url.pathname.includes('/assets/audio/') && url.pathname.endsWith('.mp3')) {
+    event.respondWith(
+      caches.open(AUDIO_CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(event.request);
+        if (cached) return cached;
+        const res = await fetch(event.request);
+        if (res && res.status === 200) {
+          cache.put(event.request, res.clone());
+        }
+        return res;
+      })
+    );
+    return;
+  }
+
+  // App code & HTML: Network-First so V3 updates appear immediately on iPad reload!
   event.respondWith(
     fetch(event.request)
       .then((res) => {

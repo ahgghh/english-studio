@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="English Studio" />
-  <meta name="theme-color" content="#F7F6F2" />
+  <meta name="theme-color" content="#F6F5F1" />
   <title>Everyday English Studio — Sean &amp; Kadrian</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
@@ -28,18 +28,27 @@
           <span id="header-avatar" class="avatar-dot">S</span>
           <span class="profile-chip-meta">
             <strong id="header-kid-name">Sean</strong>
+            <small id="header-kid-level">Lv.1</small>
           </span>
         </button>
       </div>
 
       <div class="top-bar-center">
-        <div class="metric-chip" title="累積星數">
+        <button id="btn-vault-chip" class="metric-chip metric-chip-vault" title="打開星星時光金庫與努力存摺">
           <span class="star-accent">★</span>
+          <span class="metric-label">時光金庫</span>
+          <strong id="header-vault-stars">0</strong>
+        </button>
+        <div class="metric-chip metric-chip-subtle" title="本輪課程地圖星數">
+          <span class="metric-label">本輪</span>
           <strong id="header-stars">0</strong>
         </div>
       </div>
 
       <div class="top-bar-right">
+        <button id="btn-unlock-ai" class="nav-btn nav-btn-unlock hidden" title="輸入家庭密碼啟用雲端 AI">
+          <span class="nav-btn-text">解鎖 AI</span>
+        </button>
         <button id="btn-coplay-toggle" class="nav-btn" title="開關家長陪練提示">
           <span id="coplay-dot" class="status-dot"></span>
           <span class="nav-btn-text">陪練提示</span>

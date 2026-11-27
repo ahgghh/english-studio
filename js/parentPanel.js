@@ -1,27 +1,77 @@
 // =========================================================
-// Everyday English Studio V2 — Minimal 3-Tab Settings & Scores
-// Tab 1: Scores Overview | Tab 2: OpenRouter & TTS | Tab 3: iPad Sync & Backup
+// Everyday English Studio V3 — Vault PIN Gate, Star Time Vault & Parent Settings
+// 1. Entering 4-digit family PIN decrypts built-in API key & locks across 3 stores!
+// 2. Romantic "星星時光金庫" (Star Time Vault): lifetime stars, wax stamps, wishes & passbook
+// 3. Two-tier reset: reset active map cycle WITHOUT touching lifetime Star Vault!
 // =========================================================
 
 import { UNITS } from './curriculum/units.js';
-import { fetchSpeechModelsCatalog, resetSpeechApiProbe, testOpenRouterConnection } from './openrouter.js';
+import { testOpenRouterConnection } from './openrouter.js';
 import {
   clearAudioCache,
+  depositToStarVault,
+  exportVaultCode,
   getAudioCacheCount,
-  getKidTotalStars,
+  getKidMapStars,
+  getKidVaultStats,
   getUnitScores,
+  importVaultCode,
+  redeemStarWish,
   resetAllProgress,
   resetKidProgress,
-  saveState
+  saveState,
+  VAULT_MILESTONES,
+  VOICE_PROFILES
 } from './storage.js';
-import { playSfx, speakText } from './audio.js';
+import { hashPinSimple, unlockBuiltInVault } from './vault.js';
+import { playSfx, speakText, triggerStarCelebration } from './audio.js';
 
-export function openPinGate({ state, modalBackdrop, modalDialog, onUnlocked }) {
+export function openPinGate({
+  state,
+  modalBackdrop,
+  modalDialog,
+  title = '家庭密碼驗證',
+  subtitle = '請輸入 4 位數家庭密碼',
+  onUnlocked,
+  onToast
+}) {
   let entered = '';
   let errMsg = '';
+  let busy = false;
 
   function close() {
     modalBackdrop.classList.add('hidden');
+  }
+
+  async function verifyPin(pinStr) {
+    busy = true;
+    render();
+    try {
+      const decryptedKey = await unlockBuiltInVault(pinStr);
+      const customMatches =
+        state.customPinHash && state.customPinHash === hashPinSimple(pinStr);
+
+      if (decryptedKey || customMatches) {
+        const wasLocked = !state.openrouter.apiKey;
+        if (decryptedKey && !state.openrouter.apiKey) {
+          state.openrouter.apiKey = decryptedKey;
+        }
+        saveState(state);
+        playSfx('ok');
+        if (wasLocked && state.openrouter.apiKey && onToast) {
+          onToast('已成功解鎖內建 AI 金鑰並永久綁定於此裝置！');
+        }
+        onUnlocked({ unlockedApiKey: wasLocked && !!state.openrouter.apiKey });
+        return;
+      }
+
+      playSfx('miss');
+      errMsg = '密碼不正確，請重新輸入。';
+      entered = '';
+    } finally {
+      busy = false;
+      if (!modalBackdrop.classList.contains('hidden') && errMsg) render();
+    }
   }
 
   function render() {
@@ -31,18 +81,18 @@ export function openPinGate({ state, modalBackdrop, modalDialog, onUnlocked }) {
 
     modalDialog.innerHTML = `
       <div class="modal-header">
-        <h2>家長設定驗證</h2>
+        <h2>${title}</h2>
         <button class="btn btn-secondary btn-sm" id="pin-close">關閉</button>
       </div>
       <div style="text-align:center;">
         <p style="margin:0; font-size:0.92rem; color:var(--ink-secondary);">
-          請輸入 4 位數密碼（預設為 <strong>1234</strong>）
+          ${busy ? '正在解鎖加密金庫...' : subtitle}
         </p>
         <div class="pin-dots">${dots}</div>
         ${errMsg ? `<div style="color:var(--danger); font-weight:700; font-size:0.88rem;">${errMsg}</div>` : ''}
         <div class="pin-pad">
           ${[1, 2, 3, 4, 5, 6, 7, 8, 9, '清除', 0, '⌫']
-            .map((k) => `<button class="pin-key" data-pk="${k}">${k}</button>`)
+            .map((k) => `<button class="pin-key" data-pk="${k}" ${busy ? 'disabled' : ''}>${k}</button>`)
             .join('')}
         </div>
       </div>
@@ -51,6 +101,7 @@ export function openPinGate({ state, modalBackdrop, modalDialog, onUnlocked }) {
     modalDialog.querySelector('#pin-close')?.addEventListener('click', close);
     modalDialog.querySelectorAll('[data-pk]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (busy) return;
         const k = btn.dataset.pk;
         playSfx('tap');
         errMsg = '';
@@ -59,13 +110,8 @@ export function openPinGate({ state, modalBackdrop, modalDialog, onUnlocked }) {
         else if (entered.length < 4) {
           entered += k;
           if (entered.length === 4) {
-            if (entered === (state.parentPin || '1234')) {
-              onUnlocked();
-              return;
-            }
-            playSfx('miss');
-            errMsg = '密碼不符，請重新輸入。';
-            entered = '';
+            verifyPin(entered);
+            return;
           }
         }
         render();
@@ -77,9 +123,289 @@ export function openPinGate({ state, modalBackdrop, modalDialog, onUnlocked }) {
   render();
 }
 
+// =========================================================
+// Romantic "星星時光金庫 ＆ 努力存摺" Modal (Kid & Parent View)
+// =========================================================
+
+export function openStarVaultModal({
+  state,
+  kid,
+  modalBackdrop,
+  modalDialog,
+  onStateUpdated,
+  onToast
+}) {
+  let parentToolsOpen = false;
+  let syncCodeShown = '';
+
+  function close() {
+    modalBackdrop.classList.add('hidden');
+  }
+
+  function render() {
+    const stats = getKidVaultStats(kid);
+    const nextM = stats.nextMilestone;
+    const prevTarget =
+      VAULT_MILESTONES.slice()
+        .reverse()
+        .find((m) => m.stars <= stats.lifetime)?.stars || 0;
+    const progressPct = nextM
+      ? Math.min(100, Math.round(((stats.lifetime - prevTarget) / Math.max(1, nextM.stars - prevTarget)) * 100))
+      : 100;
+
+    const stampsHtml = VAULT_MILESTONES.map((m) => {
+      const unlocked = stats.lifetime >= m.stars;
+      return `
+        <div class="vault-stamp-card ${unlocked ? 'unlocked' : 'locked'}">
+          <div class="vault-stamp-seal">${unlocked ? '★' : '☆'}</div>
+          <div class="vault-stamp-title">${m.title}</div>
+          <div class="vault-stamp-req">${m.stars} ★ ${unlocked ? '已蓋章' : '待解鎖'}</div>
+          <div class="vault-stamp-desc">${m.desc}</div>
+        </div>
+      `;
+    }).join('');
+
+    const wishesHtml = stats.wishes.length
+      ? `<div class="vault-wishes-list">
+           ${stats.wishes
+             .slice(0, 10)
+             .map(
+               (w) => `<div class="vault-wish-item">
+                 <span>✨ <strong>${w.title}</strong>（紀念使用 ${w.cost} ★）</span>
+                 <small>${w.ts}</small>
+               </div>`
+             )
+             .join('')}
+         </div>`
+      : `<div style="font-size:0.86rem; color:var(--ink-muted); padding:8px 0;">尚未登記兌換紀錄。累積星星後可和爸爸媽媽約定一個小願望蓋章紀念喔！</div>`;
+
+    const ledgerHtml = stats.ledger.length
+      ? stats.ledger
+          .slice(0, 35)
+          .map((tx) => {
+            const isWish = tx.kind === 'wish';
+            const isBonus = tx.kind === 'bonus';
+            return `
+              <div class="passbook-row ${isWish ? 'wish' : isBonus ? 'bonus' : ''}">
+                <div class="passbook-left">
+                  <span class="passbook-tag">${tx.unitCode || '練習'}</span>
+                  <div>
+                    <div class="passbook-label">${tx.label}</div>
+                    <div class="passbook-date">${tx.ts}</div>
+                  </div>
+                </div>
+                <div class="passbook-amount ${isWish ? 'wish-amt' : ''}">
+                  ${isWish ? `紀念 ${tx.stars} ★` : `+${tx.stars} ★`}
+                </div>
+              </div>
+            `;
+          })
+          .join('')
+      : `<div style="text-align:center; padding:22px; color:var(--ink-muted); font-size:0.9rem;">
+           完成任何一項發音、拼寫、跟讀或閱讀練習，第一筆努力星星就會自動存進這裡！
+         </div>`;
+
+    const parentPanelHtml = parentToolsOpen
+      ? `
+        <div class="vault-parent-box">
+          <div style="font-weight:800; font-size:0.95rem; margin-bottom:10px;">家長專屬：榮譽加蓋章 ＆ 心願達成登記</div>
+
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px;">
+            <div style="padding:12px; border-radius:12px; background:var(--bg-surface); border:1px solid var(--border);">
+              <strong style="font-size:0.88rem;">1. 加蓋爸媽特別鼓勵章</strong>
+              <p style="font-size:0.8rem; color:var(--ink-secondary); margin:4px 0 8px;">孩子今天特別認真或主動開口時，可手動加蓋榮譽星星。</p>
+              <input id="inp-bonus-note" class="form-input" style="margin-bottom:8px; padding:8px 10px; font-size:0.86rem;" placeholder="例如：今天主動練習 20 分鐘超棒！" />
+              <div style="display:flex; gap:8px; align-items:center;">
+                <select id="sel-bonus-stars" class="form-select" style="width:95px; padding:8px;">
+                  <option value="2">+2 ★</option>
+                  <option value="3" selected>+3 ★</option>
+                  <option value="5">+5 ★</option>
+                  <option value="10">+10 ★</option>
+                </select>
+                <button class="btn btn-primary btn-sm" id="btn-add-bonus">蓋章存入</button>
+              </div>
+            </div>
+
+            <div style="padding:12px; border-radius:12px; background:var(--bg-surface); border:1px solid var(--border);">
+              <strong style="font-size:0.88rem;">2. 登記家庭心願達成（可用：${stats.available} ★）</strong>
+              <p style="font-size:0.8rem; color:var(--ink-secondary); margin:4px 0 8px;">只扣「可用兌換餘額」，孩子的「歷史總累積星數」永遠不會減少！</p>
+              <input id="inp-wish-title" class="form-input" style="margin-bottom:8px; padding:8px 10px; font-size:0.86rem;" placeholder="例如：週末去吃草莓聖代！" />
+              <div style="display:flex; gap:8px; align-items:center;">
+                <input id="inp-wish-cost" type="number" class="form-input" style="width:95px; padding:8px;" value="${Math.min(30, Math.max(5, stats.available || 20))}" min="1" max="999" />
+                <button class="btn btn-soft btn-sm" id="btn-redeem-wish">登記心願章</button>
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border); display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button class="btn btn-secondary btn-sm" id="btn-gen-vault-code">產生跨 iPad 金庫保存碼</button>
+            <input id="inp-import-vault-code" class="form-input" style="max-width:240px; padding:6px 10px; font-size:0.84rem;" placeholder="貼上 ESV3-... 保存碼匯入" />
+            <button class="btn btn-secondary btn-sm" id="btn-apply-vault-code">匯入保存碼</button>
+          </div>
+          ${
+            syncCodeShown
+              ? `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--bg-surface); font-family:monospace; font-size:0.8rem; word-break:break-all;">
+                   保存碼（可複製到另一台 iPad 貼上）：<strong>${syncCodeShown}</strong>
+                 </div>`
+              : ''
+          }
+        </div>
+      `
+      : '';
+
+    modalDialog.innerHTML = `
+      <div class="modal-header">
+        <h2>${kid.name} 的星星時光金庫</h2>
+        <button class="btn btn-secondary btn-sm" id="vault-close">完成</button>
+      </div>
+
+      <div class="vault-hero-card">
+        <div class="vault-hero-top">
+          <div>
+            <div class="vault-hero-eyebrow">STAR TIME VAULT・永久珍藏努力存摺</div>
+            <div class="vault-hero-number">${stats.lifetime} <span>★</span></div>
+            <div class="vault-hero-sub">
+              這座金庫專門守護你每一次認真練習的光芒——就算重新挑戰關卡或軟體升級，這裡的星星永遠為你保留。
+            </div>
+          </div>
+          <div class="vault-mini-metrics">
+            <div class="vault-mini-box">
+              <span>可兌換心願餘額</span>
+              <strong>${stats.available} ★</strong>
+            </div>
+            <div class="vault-mini-box">
+              <span>完成練習回數</span>
+              <strong>${stats.totalSessions} 回</strong>
+            </div>
+            <div class="vault-mini-box">
+              <span>累積練習天數</span>
+              <strong>${(kid.practiceDays || []).length} 天</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="vault-milestone-bar-wrap">
+          <div style="display:flex; justify-content:space-between; font-size:0.82rem; font-weight:700; margin-bottom:5px;">
+            <span>${nextM ? `下一枚榮譽印章：${nextM.title}（目標 ${nextM.stars} ★）` : '🎉 已解鎖全部最高榮譽印章！'}</span>
+            <span>${nextM ? `還差 ${nextM.stars - stats.lifetime} ★` : 'MAX'}</span>
+          </div>
+          <div class="vault-progress-track">
+            <div class="vault-progress-fill" style="width:${progressPct}%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top:20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h3 style="margin:0; font-size:1rem;">金庫榮譽紀念印章（${stats.unlockedMilestones.length} / ${VAULT_MILESTONES.length}）</h3>
+          ${
+            !parentToolsOpen
+              ? `<button class="btn btn-soft btn-sm" id="btn-open-parent-vault">家長蓋章／心願登記</button>`
+              : ''
+          }
+        </div>
+        <div class="vault-stamps-grid">${stampsHtml}</div>
+      </div>
+
+      ${parentPanelHtml}
+
+      <div style="margin-top:20px;">
+        <h3 style="margin:0 0 8px; font-size:1rem;">家庭心願紀念簿</h3>
+        ${wishesHtml}
+      </div>
+
+      <div style="margin-top:20px;">
+        <h3 style="margin:0 0 8px; font-size:1rem;">星星存摺明細（最近紀錄）</h3>
+        <div class="passbook-list">${ledgerHtml}</div>
+      </div>
+    `;
+
+    modalDialog.querySelector('#vault-close')?.addEventListener('click', close);
+
+    modalDialog.querySelector('#btn-open-parent-vault')?.addEventListener('click', () => {
+      openPinGate({
+        state,
+        modalBackdrop,
+        modalDialog,
+        title: '家長印章與心願驗證',
+        subtitle: '請輸入 4 位數家庭密碼開啟蓋章台',
+        onToast,
+        onUnlocked: () => {
+          parentToolsOpen = true;
+          modalBackdrop.classList.remove('hidden');
+          render();
+        }
+      });
+    });
+
+    modalDialog.querySelector('#btn-add-bonus')?.addEventListener('click', () => {
+      const note = modalDialog.querySelector('#inp-bonus-note')?.value.trim() || '爸爸媽媽特別鼓勵章！';
+      const amt = Number(modalDialog.querySelector('#sel-bonus-stars')?.value) || 3;
+      const receipt = depositToStarVault(state, kid.id, {
+        stars: amt,
+        unitCode: '榮譽章',
+        label: note,
+        kind: 'bonus'
+      });
+      playSfx('vault');
+      onStateUpdated();
+      render();
+      triggerStarCelebration({ stars: amt, vaultReceipt: receipt });
+      if (onToast) onToast(`已為 ${kid.name} 加蓋 +${amt} ★ 榮譽章！`);
+    });
+
+    modalDialog.querySelector('#btn-redeem-wish')?.addEventListener('click', () => {
+      const title = modalDialog.querySelector('#inp-wish-title')?.value.trim();
+      const cost = Number(modalDialog.querySelector('#inp-wish-cost')?.value) || 10;
+      if (!title) {
+        if (onToast) onToast('請先寫下達成的心願內容喔！');
+        return;
+      }
+      try {
+        redeemStarWish(state, kid.id, { title, cost });
+        playSfx('milestone');
+        onStateUpdated();
+        render();
+        if (onToast) onToast(`已蓋上心願達成紀念章：${title}`);
+      } catch (err) {
+        if (onToast) onToast(err.message);
+      }
+    });
+
+    modalDialog.querySelector('#btn-gen-vault-code')?.addEventListener('click', () => {
+      syncCodeShown = exportVaultCode(kid);
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(syncCodeShown).catch(() => {});
+      }
+      if (onToast) onToast('已產生保存碼並複製到剪貼簿');
+      render();
+    });
+
+    modalDialog.querySelector('#btn-apply-vault-code')?.addEventListener('click', () => {
+      const raw = modalDialog.querySelector('#inp-import-vault-code')?.value.trim();
+      try {
+        const res = importVaultCode(state, raw);
+        playSfx('vault');
+        onStateUpdated();
+        render();
+        if (onToast) onToast(`已同步 ${res.kidName} 的金庫（總累積 ${res.lifetime} ★）`);
+      } catch (err) {
+        if (onToast) onToast(err.message);
+      }
+    });
+  }
+
+  modalBackdrop.classList.remove('hidden');
+  playSfx('tap');
+  render();
+}
+
+// =========================================================
+// Parent Settings & Scores Modal
+// =========================================================
+
 export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDialog, onStateUpdated, onToast }) {
-  let tab = 'api'; // default to api if no key yet, else scores
-  if (state.openrouter.apiKey) tab = 'scores';
+  let tab = state.openrouter.apiKey ? 'scores' : 'api';
   let viewKidId = activeKidId || 'sean';
   let cacheCount = 0;
   let statusMsg = '';
@@ -93,11 +419,25 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
     modalBackdrop.classList.add('hidden');
   }
 
+  function persistApiFieldsFromDom() {
+    const keyInput = modalDialog.querySelector('#inp-key');
+    const chatInput = modalDialog.querySelector('#inp-chat');
+    const voiceSel = modalDialog.querySelector('#sel-voice');
+    const limitInput = modalDialog.querySelector('#inp-limit');
+    if (keyInput) state.openrouter.apiKey = keyInput.value.trim();
+    if (chatInput) state.openrouter.chatModel = chatInput.value.trim() || 'google/gemini-2.5-flash';
+    if (voiceSel) state.openrouter.ttsVoice = voiceSel.value;
+    if (limitInput) state.openrouter.dailyLimit = Math.max(50, Number(limitInput.value) || 300);
+    saveState(state);
+    onStateUpdated();
+  }
+
   function render() {
     let body = '';
 
     if (tab === 'scores') {
       const kid = state.kids[viewKidId];
+      const vStats = getKidVaultStats(kid);
       const trickyEntries = Object.entries(kid.trickyItems || {})
         .sort((a, b) => b[1] - a[1])
         .slice(0, 8);
@@ -121,14 +461,14 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
             <button class="seg-tab ${viewKidId === 'kadrian' ? 'active' : ''}" data-vk="kadrian">Kadrian</button>
           </div>
           <div style="font-size:0.88rem; color:var(--ink-secondary); font-weight:600;">
-            累積星數：<strong>${getKidTotalStars(kid)} ★</strong>｜累積練習：<strong>${(kid.practiceDays || []).length} 天</strong>｜已讀篇數：<strong>${Object.keys(kid.readingScores || {}).length} 篇</strong>
+            時光金庫總累積：<strong style="color:var(--star-gold);">${vStats.lifetime} ★</strong>｜本輪課程：<strong>${getKidMapStars(kid)} ★</strong>｜累積練習：<strong>${(kid.practiceDays || []).length} 天</strong>
           </div>
         </div>
 
         ${
           trickyEntries.length
             ? `<div style="padding:12px 14px; border-radius:10px; background:var(--warn-soft); border:1px solid var(--warn-border); margin-bottom:16px; font-size:0.88rem;">
-                 <strong>近期較常答錯的發音／拼字：</strong>
+                 <strong>近期可多陪練加強的發音／拼字：</strong>
                  ${trickyEntries.map(([label, cnt]) => `${label} (${cnt})`).join('、')}
                </div>`
             : ''
@@ -150,90 +490,83 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
         </div>
       `;
     } else if (tab === 'api') {
+      const hasKey = !!state.openrouter.apiKey;
       body = `
-        <div style="padding:12px 14px; border-radius:10px; background:var(--bg-subtle); font-size:0.88rem; color:var(--ink-secondary); margin-bottom:16px;">
-          API Key 僅儲存在這台裝置本機瀏覽器中，不會上傳至 GitHub。建議至 OpenRouter 後台建立設定月上限（例如 US$5）的專用子金鑰。
+        <div style="padding:12px 16px; border-radius:12px; background:${hasKey ? 'var(--success-soft)' : 'var(--warn-soft)'}; border:1px solid ${hasKey ? 'var(--success-border)' : 'var(--warn-border)'}; font-size:0.88rem; margin-bottom:16px;">
+          <strong>${
+            hasKey
+              ? '✅ 家庭加密金鑰已解鎖並鎖定於此裝置（同時寫入 localStorage + IndexedDB + CacheStorage 三層保護）'
+              : '🔐 尚未解鎖金鑰：輸入家庭 4 位數密碼或貼上金鑰後將自動永久鎖定'
+          }</strong>
+          <div style="margin-top:4px; color:var(--ink-secondary);">
+            內建單字、例句與 54 篇故事均已預載三款極速真人語音（0.05 秒發音、不耗額度）；OpenRouter 僅用於「AI 真實口說盲聽評分」與「AI 生成全新題目／故事」。
+          </div>
         </div>
 
         <div class="form-group">
-          <label>OpenRouter API Key</label>
-          <input id="inp-key" type="password" class="form-input" value="${state.openrouter.apiKey || ''}" placeholder="sk-or-v1-..." autocomplete="off" />
+          <label>OpenRouter API Key（修改即自動存檔）</label>
+          <input id="inp-key" type="password" class="form-input" value="${state.openrouter.apiKey || ''}" placeholder="已由家庭密碼保護解鎖" autocomplete="off" />
         </div>
 
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px;">
           <div class="form-group">
-            <label>多模態口說評分＆新短文模型</label>
+            <label>AI 口說盲聽評分＆新故事模型</label>
             <input id="inp-chat" class="form-input" value="${state.openrouter.chatModel}" />
           </div>
           <div class="form-group">
-            <label>真人感語音朗讀模型（TTS）</label>
-            <input id="inp-tts" class="form-input" value="${state.openrouter.ttsModel}" list="tts-model-suggestions" />
-            <datalist id="tts-model-suggestions">
-              <option value="openai/gpt-4o-mini-tts-2025-12-15"></option>
-              <option value="openai/gpt-audio-mini"></option>
-              <option value="google/gemini-2.5-flash-tts"></option>
-            </datalist>
-          </div>
-          <div class="form-group">
-            <label>朗讀聲線</label>
+            <label>預設朗讀老師聲線</label>
             <select id="sel-voice" class="form-select">
-              ${['coral', 'nova', 'alloy', 'shimmer', 'echo', 'sage', 'ash', 'verse'].map(
-                (v) => `<option value="${v}" ${state.openrouter.ttsVoice === v ? 'selected' : ''}>${v}</option>`
+              ${VOICE_PROFILES.map(
+                (vp) => `<option value="${vp.id}" ${state.openrouter.ttsVoice === vp.id ? 'selected' : ''}>${vp.label}</option>`
               ).join('')}
             </select>
           </div>
           <div class="form-group">
-            <label>每日 API 呼叫上限（本機自訂安全閥，快取重播不計次）</label>
-            <input id="inp-limit" type="number" class="form-input" value="${state.openrouter.dailyLimit}" min="20" max="2000" />
+            <label>每日 AI 呼叫安全上限</label>
+            <input id="inp-limit" type="number" class="form-input" value="${state.openrouter.dailyLimit}" min="50" max="2000" />
           </div>
         </div>
 
         <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:4px;">
           <button class="btn btn-primary btn-sm" id="btn-save-api">儲存設定</button>
-          <button class="btn btn-secondary btn-sm" id="btn-test-conn">測試連線</button>
-          <button class="btn btn-soft btn-sm" id="btn-test-voice">試聽真人感語音</button>
-          <button class="btn btn-secondary btn-sm" id="btn-check-tts-models">查詢可用語音模型</button>
+          <button class="btn btn-secondary btn-sm" id="btn-test-conn">測試 AI 連線</button>
+          <button class="btn btn-soft btn-sm" id="btn-test-voice">試聽極速真人語音</button>
         </div>
 
         ${statusMsg ? `<div style="margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--bg-page); border:1px solid var(--border); font-size:0.88rem; font-weight:600; color:var(--ink);">${statusMsg}</div>` : ''}
 
         <div style="margin-top:18px; padding:12px 14px; border-radius:10px; background:var(--bg-page); border:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
           <span style="font-size:0.86rem; color:var(--ink-secondary);">
-            今日成功呼叫：${state.openrouter.usageCount} / ${state.openrouter.dailyLimit} 次｜已快取音檔：${cacheCount} 筆（重播不重複收費、不扣次數）
+            今日 AI 呼叫：${state.openrouter.usageCount} / ${state.openrouter.dailyLimit} 次｜AI 新故事音檔快取：${cacheCount} 筆
           </span>
           <div style="display:flex; gap:8px;">
             <button class="btn btn-secondary btn-sm" id="btn-reset-usage">重設今日計數</button>
-            <button class="btn btn-secondary btn-sm" id="btn-clear-audio">清除音檔快取</button>
+            <button class="btn btn-secondary btn-sm" id="btn-clear-audio">清除 AI 音檔快取</button>
           </div>
         </div>
       `;
     } else if (tab === 'ipads') {
       body = `
         <div class="form-group">
-          <label>這台平板啟動時的預設學習者</label>
+          <label>這台 iPad 啟動時的預設學習者</label>
           <select id="sel-default-kid" class="form-select">
-            <option value="" ${!state.deviceDefaultKid ? 'selected' : ''}>每次顯示選擇畫面</option>
+            <option value="" ${!state.deviceDefaultKid ? 'selected' : ''}>每次顯示 Sean / Kadrian 選擇畫面</option>
             <option value="sean" ${state.deviceDefaultKid === 'sean' ? 'selected' : ''}>直接進入 Sean</option>
             <option value="kadrian" ${state.deviceDefaultKid === 'kadrian' ? 'selected' : ''}>直接進入 Kadrian</option>
           </select>
         </div>
 
-        <div class="form-group" style="max-width:220px;">
-          <label>家長設定 4 位數密碼</label>
-          <input id="inp-pin" class="form-input" maxlength="4" value="${state.parentPin}" />
-        </div>
-
-        <button class="btn btn-primary btn-sm" id="btn-save-device">儲存裝置設定</button>
+        <button class="btn btn-primary btn-sm" id="btn-save-device">儲存此 iPad 預設設定</button>
 
         <hr style="border:none; border-top:1px solid var(--border); margin:20px 0;" />
 
         <div style="padding:16px; border-radius:12px; background:var(--bg-page); border:1px solid var(--border); margin-bottom:16px;">
-          <strong style="font-size:0.95rem;">備份與還原學習紀錄</strong>
+          <strong style="font-size:0.95rem;">完整備份與還原（含星星時光金庫存摺）</strong>
           <p style="font-size:0.84rem; color:var(--ink-secondary); margin:6px 0 12px;">
-            匯出成 JSON 檔保存（自動移除 API Key 確保安全），換裝置時可隨時匯入。
+            匯出成 JSON 備份檔（自動隱藏 API Key），換平板時可完整還原所有金庫紀錄與 AI 收藏故事。
           </p>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <button class="btn btn-secondary btn-sm" id="btn-export">匯出學習紀錄（JSON）</button>
+            <button class="btn btn-secondary btn-sm" id="btn-export">匯出完整備份（JSON）</button>
             <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
               匯入備份檔
               <input type="file" id="inp-import" accept="application/json" style="display:none;" />
@@ -241,19 +574,23 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
           </div>
         </div>
 
-        <div style="padding:16px; border-radius:12px; background:var(--danger-soft); border:1px solid var(--danger-border);">
-          <strong style="font-size:0.95rem; color:var(--danger);">重設學習進度（測試完正式交給孩子前可用）</strong>
+        <div style="padding:16px; border-radius:12px; background:var(--bg-subtle); border:1px solid var(--border-strong);">
+          <strong style="font-size:0.95rem; color:var(--ink);">重設當期課程地圖星數（金庫存款安心保留！）</strong>
           <p style="font-size:0.84rem; color:var(--ink-secondary); margin:6px 0 12px;">
-            歸零星數、各單元成績、閱讀紀錄與錯題統計；<strong>不會刪除</strong>你的 OpenRouter API Key 與已快取的真人語音檔。
+            讓孩子把 12 個單元的當期星數歸零、重新闖關；<strong>「星星時光金庫」裡的歷史總星數、紀念印章與 API Key 均 100% 永久保留！</strong>
           </p>
-          <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.86rem; color:var(--ink); margin-bottom:12px; cursor:pointer;">
+          <label style="display:flex; align-items:center; gap:8px; font-size:0.85rem; color:var(--ink); margin-bottom:8px; cursor:pointer;">
             <input type="checkbox" id="chk-clear-ai-readings" />
-            一併清除已收藏的 AI 生成短文
+            同時清除已收藏的 AI 生成短文
+          </label>
+          <label style="display:flex; align-items:center; gap:8px; font-size:0.85rem; color:var(--danger); margin-bottom:14px; cursor:pointer;">
+            <input type="checkbox" id="chk-reset-vault-too" />
+            家長測試清理：連同「星星時光金庫」歷史存款也一併歸零（正式交給孩子後請勿勾選）
           </label>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn btn-secondary btn-sm" id="btn-reset-sean">只重設 Sean 進度</button>
-            <button class="btn btn-secondary btn-sm" id="btn-reset-kadrian">只重設 Kadrian 進度</button>
-            <button class="btn btn-danger btn-sm" id="btn-reset-all">全部進度歸零</button>
+            <button class="btn btn-secondary btn-sm" id="btn-reset-sean">重設 Sean 當期進度</button>
+            <button class="btn btn-secondary btn-sm" id="btn-reset-kadrian">重設 Kadrian 當期進度</button>
+            <button class="btn btn-danger btn-sm" id="btn-reset-all">兩人當期進度歸零</button>
           </div>
         </div>
       `;
@@ -266,7 +603,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
       </div>
       <div class="studio-tabs">
         <button class="studio-tab ${tab === 'scores' ? 'active' : ''}" data-tab="scores">學習成績總覽</button>
-        <button class="studio-tab ${tab === 'api' ? 'active' : ''}" data-tab="api">OpenRouter 與語音</button>
+        <button class="studio-tab ${tab === 'api' ? 'active' : ''}" data-tab="api">AI 金鑰與真人語音</button>
         <button class="studio-tab ${tab === 'ipads' ? 'active' : ''}" data-tab="ipads">裝置、備份與重設</button>
       </div>
       <div>${body}</div>
@@ -292,78 +629,44 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
         });
       });
     } else if (tab === 'api') {
+      // Auto-save immediately on any input/change so closing the modal never loses edits!
+      ['#inp-key', '#inp-chat', '#sel-voice', '#inp-limit'].forEach((sel) => {
+        modalDialog.querySelector(sel)?.addEventListener('change', () => {
+          persistApiFieldsFromDom();
+        });
+      });
+
       modalDialog.querySelector('#btn-save-api')?.addEventListener('click', () => {
-        state.openrouter.apiKey = modalDialog.querySelector('#inp-key').value.trim();
-        state.openrouter.chatModel = modalDialog.querySelector('#inp-chat').value.trim() || 'google/gemini-2.5-flash';
-        state.openrouter.ttsModel = modalDialog.querySelector('#inp-tts').value.trim() || 'openai/gpt-4o-mini-tts';
-        state.openrouter.ttsVoice = modalDialog.querySelector('#sel-voice').value;
-        state.openrouter.dailyLimit = Math.max(20, Number(modalDialog.querySelector('#inp-limit').value) || 300);
-        resetSpeechApiProbe();
-        saveState(state);
-        onStateUpdated();
-        statusMsg = '設定已安全儲存在本機瀏覽器。';
-        onToast('API 設定已儲存');
+        persistApiFieldsFromDom();
+        statusMsg = '✅ 設定已寫入三重永久儲存空間！';
+        onToast('設定已儲存');
         render();
       });
 
       modalDialog.querySelector('#btn-test-conn')?.addEventListener('click', async () => {
-        const key = modalDialog.querySelector('#inp-key').value.trim();
-        const model = modalDialog.querySelector('#inp-chat').value.trim() || 'google/gemini-2.5-flash';
+        persistApiFieldsFromDom();
+        const key = state.openrouter.apiKey;
+        const model = state.openrouter.chatModel;
         statusMsg = '正在測試 OpenRouter 連線...';
         render();
         try {
           const reply = await testOpenRouterConnection(key, model);
-          statusMsg = `連線成功（模型回覆：${reply}）`;
+          statusMsg = `✅ 連線成功並已自動存檔（模型回覆：${reply}）`;
           playSfx('ok');
         } catch (err) {
-          statusMsg = `連線失敗：${err.message}`;
+          statusMsg = `❌ 連線失敗：${err.message}`;
         }
         render();
       });
 
       modalDialog.querySelector('#btn-test-voice')?.addEventListener('click', async () => {
-        const key = modalDialog.querySelector('#inp-key').value.trim();
-        if (!key) {
-          onToast('請先貼上 OpenRouter API Key 再試聽');
-          return;
-        }
-        state.openrouter.apiKey = key;
-        state.openrouter.ttsModel =
-          modalDialog.querySelector('#inp-tts').value.trim() || 'openai/gpt-4o-mini-tts-2025-12-15';
-        state.openrouter.ttsVoice = modalDialog.querySelector('#sel-voice').value;
-        resetSpeechApiProbe();
-        saveState(state);
-        statusMsg = '正在呼叫 OpenRouter 產生真人感語音...';
-        render();
+        persistApiFieldsFromDom();
+        const vId = state.openrouter.ttsVoice || 'coral';
+        const vp = VOICE_PROFILES.find((x) => x.id === vId) || VOICE_PROFILES[0];
         const t0 = performance.now();
-        const res = await speakText('Pass me the red pen, please.', {
-          state,
-          rate: 1.0,
-          skipCache: true
-        });
-        const sec = ((performance.now() - t0) / 1000).toFixed(1);
-        cacheCount = await getAudioCacheCount();
-        if (res.source === 'openrouter-tts' || res.source === 'openrouter-audio') {
-          statusMsg = `✅ 真人感語音播放成功（耗時 ${sec} 秒，通道：${res.source}；已快取，重播將為 0 秒延遲）`;
-        } else {
-          statusMsg = `❌ OpenRouter 語音失敗（耗時 ${sec} 秒），改播系統備援。錯誤：${res.error || '請確認金鑰與餘額'}`;
-        }
-        render();
-      });
-
-      modalDialog.querySelector('#btn-check-tts-models')?.addEventListener('click', async () => {
-        const key = modalDialog.querySelector('#inp-key').value.trim();
-        statusMsg = '正在查詢 OpenRouter 目前可用的語音模型清單...';
-        render();
-        try {
-          const list = await fetchSpeechModelsCatalog(key);
-          const ids = list.map((m) => m.id).slice(0, 10);
-          statusMsg = ids.length
-            ? `可用語音模型（前 ${ids.length} 個）：${ids.join(' 、 ')}`
-            : 'OpenRouter /audio/speech/models 目前未回傳列表，可直接使用備援模型 openai/gpt-audio-mini。';
-        } catch (err) {
-          statusMsg = `查詢失敗：${err.message}（可直接將 TTS 模型改為 openai/gpt-audio-mini 使用原生語音串流）`;
-        }
+        const res = await speakText(vp.sample, { state, voice: vId, rate: 1.0 });
+        const sec = ((performance.now() - t0) / 1000).toFixed(2);
+        statusMsg = `✅ 已播放 ${vp.label}（回應時間 ${sec} 秒，來源：${res.source}）`;
         render();
       });
 
@@ -377,45 +680,58 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
       modalDialog.querySelector('#btn-clear-audio')?.addEventListener('click', async () => {
         await clearAudioCache();
         cacheCount = 0;
-        onToast('已清除本機音檔快取');
+        onToast('已清除 AI 動態音檔快取');
         render();
       });
     } else if (tab === 'ipads') {
       modalDialog.querySelector('#btn-save-device')?.addEventListener('click', () => {
         state.deviceDefaultKid = modalDialog.querySelector('#sel-default-kid').value || null;
-        const pin = modalDialog.querySelector('#inp-pin').value.trim();
-        if (/^\d{4}$/.test(pin)) state.parentPin = pin;
         saveState(state);
         onStateUpdated();
-        onToast('裝置設定已儲存');
+        onToast('此 iPad 預設設定已儲存');
       });
 
-      const shouldClearAi = () => !!modalDialog.querySelector('#chk-clear-ai-readings')?.checked;
+      const getResetOpts = () => ({
+        clearAiReadings: !!modalDialog.querySelector('#chk-clear-ai-readings')?.checked,
+        resetVault: !!modalDialog.querySelector('#chk-reset-vault-too')?.checked
+      });
 
       modalDialog.querySelector('#btn-reset-sean')?.addEventListener('click', () => {
-        if (!confirm('確定要歸零 Sean 的所有學習成績與紀錄嗎？（API Key 與語音快取會保留）')) return;
-        resetKidProgress(state, 'sean', { clearAiReadings: shouldClearAi() });
+        const opts = getResetOpts();
+        const msg = opts.resetVault
+          ? '⚠️ 注意：你勾選了「連同星星時光金庫一併歸零」！確定要清除 Sean 的所有當期成績與金庫存款嗎？'
+          : '確定要重設 Sean 的當期單元星數嗎？（Sean 的「星星時光金庫」歷史存款會 100% 保留！）';
+        if (!confirm(msg)) return;
+        resetKidProgress(state, 'sean', opts);
         onStateUpdated();
         playSfx('ok');
-        onToast('Sean 的學習進度已重設歸零');
+        onToast(opts.resetVault ? 'Sean 的當期進度與金庫已全部歸零' : 'Sean 當期進度已歸零（金庫星數已完整保留！）');
         render();
       });
 
       modalDialog.querySelector('#btn-reset-kadrian')?.addEventListener('click', () => {
-        if (!confirm('確定要歸零 Kadrian 的所有學習成績與紀錄嗎？（API Key 與語音快取會保留）')) return;
-        resetKidProgress(state, 'kadrian', { clearAiReadings: shouldClearAi() });
+        const opts = getResetOpts();
+        const msg = opts.resetVault
+          ? '⚠️ 注意：你勾選了「連同星星時光金庫一併歸零」！確定要清除 Kadrian 的所有當期成績與金庫存款嗎？'
+          : '確定要重設 Kadrian 的當期單元星數嗎？（Kadrian 的「星星時光金庫」歷史存款會 100% 保留！）';
+        if (!confirm(msg)) return;
+        resetKidProgress(state, 'kadrian', opts);
         onStateUpdated();
         playSfx('ok');
-        onToast('Kadrian 的學習進度已重設歸零');
+        onToast(opts.resetVault ? 'Kadrian 的當期進度與金庫已全部歸零' : 'Kadrian 當期進度已歸零（金庫星數已完整保留！）');
         render();
       });
 
       modalDialog.querySelector('#btn-reset-all')?.addEventListener('click', () => {
-        if (!confirm('確定要將 Sean 與 Kadrian 的所有測試進度全部歸零嗎？（API Key 與語音快取會保留）')) return;
-        resetAllProgress(state, { clearAiReadings: shouldClearAi() });
+        const opts = getResetOpts();
+        const msg = opts.resetVault
+          ? '⚠️ 確定要將兩位孩子的當期進度與「星星時光金庫」全部清空歸零嗎？'
+          : '確定要將兩位孩子的當期單元地圖歸零嗎？（兩人的「星星時光金庫」歷史存款與 API Key 都會完整保留！）';
+        if (!confirm(msg)) return;
+        resetAllProgress(state, opts);
         onStateUpdated();
         playSfx('ok');
-        onToast('全部學習進度已重設歸零');
+        onToast(opts.resetVault ? '全部進度與金庫已歸零' : '當期單元進度已歸零（金庫存款完整保留！）');
         render();
       });
 
@@ -424,9 +740,9 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
         const blob = new Blob([JSON.stringify(safeCopy, null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `english-studio-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.download = `english-studio-v3-backup-${new Date().toISOString().slice(0, 10)}.json`;
         a.click();
-        onToast('備份檔已匯出（不含 API Key）');
+        onToast('備份檔已匯出（含時光金庫紀錄）');
       });
 
       modalDialog.querySelector('#inp-import')?.addEventListener('change', (e) => {
@@ -442,7 +758,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
             if (keepKey) state.openrouter.apiKey = keepKey;
             saveState(state);
             onStateUpdated();
-            onToast('學習紀錄已還原');
+            onToast('學習紀錄與星星時光金庫已還原');
             render();
           } catch (err) {
             onToast(`匯入失敗：${err.message}`);
