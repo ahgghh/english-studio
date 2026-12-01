@@ -1221,20 +1221,179 @@ const STANDARD_READINGS = [
       { q: 'Why do footprints stay on the moon for so long?', qZh: '為什麼腳印能在月球上保留這麼久？', options: ['There is no wind or rain on the moon', 'The moon is made of solid wood', 'Robots paint them daily'], answer: 'There is no wind or rain on the moon' },
       { q: 'Why is there zero sound on the moon?', qZh: '為什麼月球上完全沒有聲音？', options: ['Because there is no air', 'Because it is too dark', 'Because it is too cold'], answer: 'Because there is no air' }
     ]
+  },
+
+  // --- V4 Additions: Complete 100%Lv.2 Science/World & Lv.3 Daily Coverage ---
+  {
+    id: 'r07-lv2-science',
+    unitId: 'u07-magice',
+    level: 'lv2',
+    genreId: 'science',
+    topicTag: '太空與科學',
+    titleZh: '冰塊為什麼會浮在水杯上面？',
+    titleEn: 'Why Ice Cubes Float',
+    focusWords: ['cube', 'cold', 'lake', 'glass'],
+    lines: [
+      { en: 'Drop an ice cube into a glass of water.', zh: '把一顆冰塊放進一杯水裡。' },
+      { en: 'Look! The cold ice cube floats right on top.', zh: '看！冰冰涼涼的冰塊直接浮在最上面。' },
+      { en: 'Water expands a little when it freezes into ice.', zh: '水結成冰的時候，體積會稍微膨脹一點點。' },
+      { en: 'That makes ice lighter than liquid water in a lake!', zh: '這讓冰塊比湖裡的液態水還要輕喔！' }
+    ],
+    questions: [
+      { q: 'Where does an ice cube go in water?', qZh: '冰塊放進水裡會去哪裡？', options: ['It floats on top', 'It melts into fire', 'It turns red'], answer: 'It floats on top' },
+      { q: 'What happens when water freezes into ice?', qZh: '水結成冰時會發生什麼變化？', options: ['It expands a little', 'It sings a song', 'It turns into rock'], answer: 'It expands a little' },
+      { q: 'Which is lighter: ice or liquid water?', qZh: '冰塊和液態水哪一個比較輕？', options: ['Ice is lighter', 'Liquid water is lighter', 'A heavy brick'], answer: 'Ice is lighter' }
+    ]
+  },
+  {
+    id: 'r09-lv2-science',
+    unitId: 'u09-teams',
+    level: 'lv2',
+    genreId: 'science',
+    topicTag: '太空與科學',
+    titleZh: '雨後的七彩彩虹是怎麼來的？',
+    titleEn: 'Sunlight Meets Raindrops',
+    focusWords: ['rain', 'rainbow', 'sky', 'sun'],
+    lines: [
+      { en: 'After the rain stops, the bright sun comes out.', zh: '雨停之後，明亮的太陽出來了。' },
+      { en: 'Tiny drops of water still float in the air.', zh: '空氣裡還飄著許多細小的水滴。' },
+      { en: 'White sunlight shines through each clear raindrop.', zh: '白色的陽光穿過每一顆透明的小雨滴。' },
+      { en: 'The water bends the light into a colorful rainbow!', zh: '水滴把光線折射成一道七彩的美麗彩虹！' }
+    ],
+    questions: [
+      { q: 'When do we often see a rainbow?', qZh: '我們通常什麼時候會看見彩虹？', options: ['After rain when the sun comes out', 'At midnight in a cave', 'Inside a closed box'], answer: 'After rain when the sun comes out' },
+      { q: 'What floats in the air after rain?', qZh: '雨後空氣裡飄著什麼？', options: ['Tiny drops of water', 'Paper planes', 'Hot pans'], answer: 'Tiny drops of water' },
+      { q: 'What turns white sunlight into colors?', qZh: '是什麼把白光變成七彩顏色？', options: ['Clear raindrops bend the light', 'Birds paint the sky', 'Loud thunder'], answer: 'Clear raindrops bend the light' }
+    ]
+  },
+  {
+    id: 'r05-lv2-world',
+    unitId: 'u05-articles',
+    level: 'lv2',
+    genreId: 'world',
+    topicTag: '世界與歷史',
+    titleZh: '番茄以前竟然被當成觀賞植物？',
+    titleEn: 'A Fruit Full of Surprises',
+    focusWords: ['apple', 'orange', 'dishes', 'sweet'],
+    lines: [
+      { en: 'Today we put red tomatoes in soup and pasta dishes.', zh: '現在我們常把紅番茄放進湯和義大利麵料理裡。' },
+      { en: 'Long ago in Europe, people only grew them as garden flowers!', zh: '很久以前在歐洲，人們只把番茄種在花園裡觀賞！' },
+      { en: 'Also, a tomato has seeds inside, just like an apple or an orange.', zh: '而且番茄裡面有種子，就像蘋果或柳橙一樣。' },
+      { en: 'So to plant scientists, a tomato is really a fruit!', zh: '所以在植物科學家眼中，番茄其實是一種水果喔！' }
+    ],
+    questions: [
+      { q: 'How did people in Europe use tomatoes long ago?', qZh: '很久以前歐洲人把番茄拿來做什麼？', options: ['As garden plants to look at', 'As soccer balls', 'As winter hats'], answer: 'As garden plants to look at' },
+      { q: 'What does a tomato have inside like an apple?', qZh: '番茄裡面跟蘋果一樣有什麼？', options: ['Seeds inside', 'Ice cubes', 'Gold coins'], answer: 'Seeds inside' },
+      { q: 'What is a tomato to plant scientists?', qZh: '在植物學家眼中，番茄屬於什麼？', options: ['A fruit', 'A rock', 'A root'], answer: 'A fruit' }
+    ]
+  },
+  {
+    id: 'r11-lv2-world',
+    unitId: 'u11-rcontrol',
+    level: 'lv2',
+    genreId: 'world',
+    topicTag: '世界與歷史',
+    titleZh: '爆米花其實已經有幾千歲了！',
+    titleEn: 'Ancient Popcorn Kernels',
+    focusWords: ['corn', 'hot', 'jar', 'fire'],
+    lines: [
+      { en: 'Popcorn is a favorite snack when we watch a movie.', zh: '看電影時，爆米花是大家最愛的點心。' },
+      { en: 'People in America popped dry corn thousands of years ago!', zh: '美洲人在好幾千年前就已經會爆玉米花了！' },
+      { en: 'Each hard corn grain holds a tiny drop of water inside.', zh: '每一顆硬硬的玉米粒裡面都藏著一小滴水分。' },
+      { en: 'When the pan gets hot, steam makes the corn pop white and fluffy!', zh: '當鍋子變熱時，水蒸氣就會讓玉米「啵！」地爆成白白蓬鬆的爆米花！' }
+    ],
+    questions: [
+      { q: 'How old is popcorn history?', qZh: '爆米花的歷史有多久了？', options: ['Thousands of years old', 'Only five years old', 'Started yesterday'], answer: 'Thousands of years old' },
+      { q: 'What hides inside each hard corn grain?', qZh: '每顆硬玉米粒裡面藏著什麼？', options: ['A tiny drop of water', 'A small bell', 'Blue paint'], answer: 'A tiny drop of water' },
+      { q: 'What makes the corn pop when heated?', qZh: '加熱時是什麼力量讓玉米爆開？', options: ['Hot steam inside', 'Cold snow', 'A sharp fork'], answer: 'Hot steam inside' }
+    ]
+  },
+  {
+    id: 'r01-lv3-daily',
+    unitId: 'u01-ae',
+    level: 'lv3',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '週六早上的全家人鬆餅分工',
+    titleEn: 'Saturday Morning Pancake Team',
+    focusWords: ['pan', 'apple', 'basket', 'lemon', 'present'],
+    lines: [
+      { en: 'Every Saturday morning, Sean and Kadrian help make breakfast in the kitchen.', zh: '每個星期六早上，Sean 和 Kadrian 都會在廚房幫忙做早餐。' },
+      { en: 'Kadrian slices a crisp red apple from the fruit basket into thin pieces.', zh: 'Kadrian 從水果籃裡拿出一顆脆紅蘋果，切成薄薄的蘋果片。' },
+      { en: 'Sean watches the warm pan carefully until tiny bubbles appear on each pancake.', zh: 'Sean 專心看著溫熱的平底鍋，直到每片鬆餅表面冒出小泡泡。' },
+      { en: 'Working together as a team makes breakfast taste twice as sweet!', zh: '全家人像團隊一樣分工合作，讓早餐吃起來加倍香甜！' }
+    ],
+    questions: [
+      { q: 'What does Kadrian slice from the fruit basket?', qZh: 'Kadrian 從水果籃裡拿出什麼來切片？', options: ['A crisp red apple', 'A tennis ball', 'A yellow helmet'], answer: 'A crisp red apple' },
+      { q: 'What does Sean watch for on each pancake?', qZh: 'Sean 注意看著鬆餅表面出現什麼？', options: ['Tiny bubbles on top', 'Snowflakes falling', 'Blue paint'], answer: 'Tiny bubbles on top' },
+      { q: 'When does the family make pancakes together?', qZh: '全家人什麼時候一起做鬆餅？', options: ['Every Saturday morning', 'Monday midnight', 'During math class'], answer: 'Every Saturday morning' }
+    ]
+  },
+  {
+    id: 'r08-lv3-daily',
+    unitId: 'u08-be-adj',
+    level: 'lv3',
+    genreId: 'daily',
+    topicTag: '日常對話',
+    titleZh: '出發露營前的裝備大檢查',
+    titleEn: 'Packing Smart for Camping',
+    focusWords: ['careful', 'excited', 'cozy', 'bright', 'blanket'],
+    lines: [
+      { en: 'Both kids are super excited because tonight we are camping near the mountain forest.', zh: '兩個孩子都超級興奮，因為今晚我們要去高山森林旁露營。' },
+      { en: 'Mountain air gets chilly after sunset, so we pack cozy sweaters and extra blankets.', zh: '日落後山上空氣會變涼，所以我們收了保暖毛衣和備用毛毯。' },
+      { en: 'Sean checks that both flashlights are bright and puts spare batteries in his backpack.', zh: 'Sean 檢查兩支手電筒都很明亮，並把備用電池放進後背包。' },
+      { en: 'Being careful and prepared lets everyone relax and enjoy the starry night sky!', zh: '細心做好準備，讓每個人都能放心享受滿天星斗的夜空！' }
+    ],
+    questions: [
+      { q: 'Why do they pack cozy sweaters and extra blankets?', qZh: '為什麼他們要帶毛衣與備用毛毯？', options: ['Mountain air gets chilly after sunset', 'They are going swimming in a pool', 'The desert is super hot'], answer: 'Mountain air gets chilly after sunset' },
+      { q: 'What does Sean check before leaving?', qZh: '出發前 Sean 檢查了什麼？', options: ['That both flashlights are bright', 'That the TV is loud', 'That the ice cream is cold'], answer: 'That both flashlights are bright' },
+      { q: 'Where is the family camping tonight?', qZh: '全家人今晚要去哪裡露營？', options: ['Near the mountain forest', 'Inside the school library', 'On a city bus'], answer: 'Near the mountain forest' }
+    ]
   }
 ];
 
-export const READINGS = [...LV1_READINGS, ...STANDARD_READINGS];
+export const LEVEL_ORDER = { lv1: 1, lv2: 2, lv3: 3 };
 
-export function getReadingsForUnit(unitId, preferredLevel = 'lv1') {
+export const READINGS = [...LV1_READINGS, ...STANDARD_READINGS].sort(
+  (a, b) => (LEVEL_ORDER[a.level || 'lv2'] || 2) - (LEVEL_ORDER[b.level || 'lv2'] || 2)
+);
+
+export function sortReadingsByProgression(list = []) {
+  return [...list].sort(
+    (a, b) => (LEVEL_ORDER[a.level || 'lv2'] || 2) - (LEVEL_ORDER[b.level || 'lv2'] || 2)
+  );
+}
+
+export function getReadingsForUnit(unitId, exactLevel = null) {
   const list = READINGS.filter((r) => r.unitId === unitId);
-  const rank = (lvl) => {
-    if (lvl === preferredLevel) return 0;
-    if (preferredLevel === 'lv1') return lvl === 'lv2' ? 1 : 2;
-    if (preferredLevel === 'lv2') return lvl === 'lv1' ? 1 : 2;
-    return lvl === 'lv2' ? 1 : 2;
-  };
-  return [...list].sort((a, b) => rank(a.level || 'lv2') - rank(b.level || 'lv2'));
+  if (exactLevel && ['lv1', 'lv2', 'lv3'].includes(exactLevel)) {
+    const exact = list.filter((r) => (r.level || 'lv2') === exactLevel);
+    if (exact.length) return exact;
+  }
+  return sortReadingsByProgression(list);
+}
+
+export function filterReadings({
+  allReadings = READINGS,
+  levelFilter = 'lv1',
+  genreFilter = 'all',
+  unitFilter = 'all'
+} = {}) {
+  const filtered = allReadings.filter((r) => {
+    const rLvl = r.level || 'lv2';
+    const rGenre = r.genreId || 'daily';
+    if (levelFilter && levelFilter !== 'all') {
+      if (levelFilter === 'ai') {
+        if (!String(r.id || '').startsWith('ai-')) return false;
+      } else if (rLvl !== levelFilter) {
+        return false;
+      }
+    }
+    if (genreFilter && genreFilter !== 'all' && rGenre !== genreFilter) return false;
+    if (unitFilter && unitFilter !== 'all' && r.unitId !== unitFilter) return false;
+    return true;
+  });
+  return sortReadingsByProgression(filtered);
 }
 
 export function getReadingById(id) {

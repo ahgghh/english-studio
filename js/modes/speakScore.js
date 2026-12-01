@@ -1,21 +1,24 @@
 // =========================================================
-// Module 3: Speak & Score V3 (Anti-Shouting + True Blind AI Grading + Freeze-Proof)
-// - Lv.1 starts gently with single words -> 2-word chunks -> 3-5 word sentences
-// - Real-time clipping indicator prevents shouting exploit
-// - Guaranteed try/finally + AbortController so recording UI can NEVER freeze!
+// Module 3: Speak & Score V4 (100% Synced with Unit Level + Active 12-Word Batch)
+// - Anti-Shouting Gate + True Blind AI Phonetic Scoring + Freeze-Proof Recorder
+// - Grand Finale of the 3-Step Unit Loop (offers direct Lv.2 / Lv.3 level-up!)
 // =========================================================
 
 import { getUnitSpeakItems } from '../curriculum/units.js';
-import { evaluateSpeechStrict, generateFreshPracticeSet } from '../openrouter.js';
+import { evaluateSpeechStrict } from '../openrouter.js';
 import {
   playSfx,
-  prebakeAudioBatch,
   prefetchTextAudio,
   speakText,
   startMicRecording,
   triggerStarCelebration
 } from '../audio.js';
-import { recordTrickyItem, recordUnitSkillScore } from '../storage.js';
+import {
+  markWordHeard,
+  markWordTricky,
+  recordTrickyItem,
+  recordUnitSkillScore
+} from '../storage.js';
 
 function tokenizeClickable(sentence, focusWords = []) {
   const focusSet = new Set((focusWords || []).map((w) => w.toLowerCase()));
@@ -32,11 +35,23 @@ function tokenizeClickable(sentence, focusWords = []) {
 
 export function renderSpeakScore(
   container,
-  { state, kid, unit, customItems = null, renderStarsHtml, onWordTap, onFinishUnitSkill, onNextSkill, onToast }
+  {
+    state,
+    kid,
+    unit,
+    level = 'lv1',
+    activePack = null,
+    renderStarsHtml,
+    onWordTap,
+    onFinishUnitSkill,
+    onNextSkill,
+    onUpgradeLevel,
+    onToast
+  }
 ) {
-  const level = kid.level || 'lv1';
   const voice = kid.voice || 'coral';
-  const items = customItems?.length ? customItems : getUnitSpeakItems(unit, level);
+  const items = activePack?.speakItems?.length ? activePack.speakItems : getUnitSpeakItems(unit, level);
+  const batchLabel = activePack?.batchLabel || '課本標準 12 字';
   const bestStarsPerItem = new Array(items.length).fill(0);
 
   let idx = 0;
@@ -47,7 +62,6 @@ export function renderSpeakScore(
   let evalAbortCtrl = null;
   let lastRecordingUrl = null;
   let lastResult = null;
-  let isGeneratingAi = false;
   let finished = false;
   let finalScore = null;
 
@@ -77,7 +91,6 @@ export function renderSpeakScore(
     render();
 
     try {
-      // Hard 1.5s race on stop() so hardware mic release can NEVER deadlock
       const rec = await Promise.race([
         recorderToStop.stop(),
         new Promise((resolve) => setTimeout(() => resolve(null), 1500))
@@ -101,6 +114,18 @@ export function renderSpeakScore(
       lastResult = res;
       bestStarsPerItem[idx] = Math.max(bestStarsPerItem[idx], res.stars);
 
+      // Update heard & tricky word indicators on the Unit 12-Word Wall
+      (res.wordResults || []).forEach((wr) => {
+        const cleanW = String(wr.word || '').toLowerCase().replace(/[^a-z]/g, '');
+        if (!cleanW) return;
+        if (wr.matched) {
+          markWordHeard(state, kid.id, cleanW);
+          markWordTricky(state, kid.id, cleanW, false);
+        } else {
+          markWordTricky(state, kid.id, cleanW, true);
+        }
+      });
+
       if (res.stars === 5) {
         playSfx('star5');
       } else if (res.stars >= 3) {
@@ -120,55 +145,27 @@ export function renderSpeakScore(
     }
   }
 
-  async function handleGenerateAiSpeak() {
-    if (isGeneratingAi || isRecording || isEvaluating) return;
-    isGeneratingAi = true;
-    render();
-    try {
-      const fresh = await generateFreshPracticeSet({ state, unit, level });
-      if (!Array.isArray(fresh.speakItems) || !fresh.speakItems.length) {
-        throw new Error('AI 未回傳口說題目，請再試一次');
-      }
-      await prebakeAudioBatch(
-        fresh.speakItems.map((s) => s.text),
-        { state, voice, timeoutMs: 6500 }
-      );
-      revokeRecordingUrl();
-      playSfx('ok');
-      if (onToast) onToast('AI 已生成一組新的跟讀題目並備妥真人示範音！');
-      renderSpeakScore(container, {
-        state,
-        kid,
-        unit,
-        customItems: fresh.speakItems,
-        renderStarsHtml,
-        onWordTap,
-        onFinishUnitSkill,
-        onNextSkill,
-        onToast
-      });
-    } catch (err) {
-      isGeneratingAi = false;
-      if (onToast) onToast(err.message);
-      render();
-    }
-  }
-
   function render() {
+    const lvlBadge = level.toUpperCase();
+
     if (finished && finalScore) {
       const receipt = finalScore.vaultReceipt;
       const avg = (
         bestStarsPerItem.reduce((a, b) => a + b, 0) / Math.max(1, items.length)
       ).toFixed(1);
+      const nextLevelId = level === 'lv1' ? 'lv2' : level === 'lv2' ? 'lv3' : null;
+      const nextLevelLabel = nextLevelId === 'lv2' ? 'Lv.2 進階詞組' : 'Lv.3 挑戰詞組';
 
       container.innerHTML = `
         <div class="stage-wrap">
           <div class="card practice-card">
-            <div style="font-size:0.86rem; font-weight:700; color:var(--ink-muted);">${unit.code}｜開口跟讀測驗結算</div>
-            <h2 style="margin:0;">本次口說成績</h2>
+            <div class="step-eyebrow-pill">${unit.code}・${lvlBadge}・${batchLabel}｜開口挑戰完成</div>
+            <h2 style="margin:0;">🎉 完成本階三步闖關！</h2>
             <div>${renderStarsHtml(finalScore.earned, 'lg')}</div>
             <div style="font-size:1.08rem; font-weight:700;">
-              平均 ${avg} / 5 顆星（本輪獲得 ${finalScore.earned} 顆星${finalScore.improved ? '・刷新單元紀錄！' : ''}）
+              口說平均 ${avg} / 5 顆星（本輪獲得 ${finalScore.earned} 顆星${
+        finalScore.improved ? `・刷新 ${lvlBadge} 紀錄！` : ''
+      }）
             </div>
             ${
               receipt
@@ -185,24 +182,26 @@ export function renderSpeakScore(
                    </div>`
                 : ''
             }
-            <div style="width:100%; max-width:560px; text-align:left; border:1px solid var(--border); border-radius:12px; padding:12px 16px;">
+            <div style="width:100%; max-width:560px; text-align:left; border:1px solid var(--border); border-radius:14px; padding:12px 16px; background:var(--bg-page);">
               ${items
                 .map(
                   (it, i) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; ${
                     i < items.length - 1 ? 'border-bottom:1px solid var(--border);' : ''
                   }">
-                    <span style="font-family:var(--font-en); font-weight:600;">${it.text}</span>
+                    <span style="font-family:var(--font-en); font-weight:700;">${it.text}</span>
                     <span>${renderStarsHtml(bestStarsPerItem[i], 'sm')}</span>
                   </div>`
                 )
                 .join('')}
             </div>
-            <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
-              <button class="btn btn-secondary" id="btn-retry-speak-all">重新挑戰刷 5 顆星</button>
-              <button class="btn btn-soft" id="btn-ai-speak-end" ${isGeneratingAi ? 'disabled' : ''}>
-                ${isGeneratingAi ? 'AI 出題中...' : '✨ AI 再出一組新跟讀題'}
-              </button>
-              <button class="btn btn-primary" id="btn-go-reading">前往下一步：日常閱讀與聽力 →</button>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:6px;">
+              <button class="btn btn-secondary" id="btn-retry-speak-all">重新挑戰刷 5★</button>
+              <button class="btn btn-soft" id="btn-finish-unit">返回單元單字牆（可按 ✨ AI 換新 12 詞）</button>
+              ${
+                nextLevelId && typeof onUpgradeLevel === 'function'
+                  ? `<button class="btn btn-primary" id="btn-upgrade-lvl">🚀 升級挑戰 ${nextLevelLabel} →</button>`
+                  : `<button class="btn btn-primary" id="btn-back-map">完成本單元・回課程總覽 →</button>`
+              }
             </div>
           </div>
         </div>
@@ -213,17 +212,27 @@ export function renderSpeakScore(
           state,
           kid,
           unit,
+          level,
+          activePack,
           renderStarsHtml,
           onWordTap,
           onFinishUnitSkill,
           onNextSkill,
+          onUpgradeLevel,
           onToast
         });
       });
-      container.querySelector('#btn-ai-speak-end')?.addEventListener('click', handleGenerateAiSpeak);
-      container.querySelector('#btn-go-reading')?.addEventListener('click', () => {
+      container.querySelector('#btn-finish-unit')?.addEventListener('click', () => {
         revokeRecordingUrl();
-        onNextSkill('read');
+        onNextSkill('unit');
+      });
+      container.querySelector('#btn-upgrade-lvl')?.addEventListener('click', () => {
+        revokeRecordingUrl();
+        onUpgradeLevel(nextLevelId);
+      });
+      container.querySelector('#btn-back-map')?.addEventListener('click', () => {
+        revokeRecordingUrl();
+        onNextSkill('home');
       });
       return;
     }
@@ -233,8 +242,8 @@ export function renderSpeakScore(
     const hasOpenRouterKey = !!state.openrouter.apiKey;
 
     const engineBadge = hasOpenRouterKey
-      ? '評分引擎：AI 雙階段盲聽音素檢測 ＋ 防大吼破音保護（誠實評分、不腦補放水）'
-      : '提醒：請點上方「解鎖雲端 AI」輸入 4 位數家庭密碼（每台 iPad 只需一次），即可啟用真實盲聽發音評分。';
+      ? '🎙️ AI 雙階段盲聽音素檢測 ＋ 防大吼破音保護（誠實聽你的母音與尾音）'
+      : '🔐 請點上方「解鎖 AI」輸入 4 位數家庭密碼（每台 iPad 只需一次），即可啟用真實盲聽發音評分。';
 
     let resultHtml = '';
     if (lastResult) {
@@ -248,7 +257,7 @@ export function renderSpeakScore(
           <div style="margin-bottom:6px;">${renderStarsHtml(lastResult.stars, 'lg')}</div>
           <div style="font-weight:800; font-size:1.08rem;">本次得分：${lastResult.stars} / 5 顆星</div>
           <div class="word-diff-row">${diffHtml}</div>
-          <div style="font-size:0.94rem; font-weight:600; color:var(--ink); margin-top:6px;">
+          <div style="font-size:0.95rem; font-weight:600; color:var(--ink); margin-top:6px;">
             ${lastResult.feedbackZh}
           </div>
           <div style="font-size:0.84rem; color:var(--ink-secondary); margin-top:6px;">
@@ -258,7 +267,7 @@ export function renderSpeakScore(
             ${lastRecordingUrl ? `<button class="btn btn-secondary btn-sm" id="btn-play-mine">重聽我的錄音</button>` : ''}
             <button class="btn btn-soft btn-sm" id="btn-re-record">再唸一次衝 5★</button>
             <button class="btn btn-primary btn-sm" id="btn-speak-next">
-              ${idx + 1 >= items.length ? '存入星星並計算總成績 →' : '下一題 →'}
+              ${idx + 1 >= items.length ? '存入星星並看總成績 →' : '下一題 →'}
             </button>
           </div>
         </div>
@@ -269,7 +278,7 @@ export function renderSpeakScore(
       <div class="stage-wrap">
         <div class="stage-header">
           <div>
-            <div style="font-size:0.8rem; font-weight:700; color:var(--ink-muted);">${unit.code}｜3. 開口跟讀與測驗（${level.toUpperCase()}）</div>
+            <div style="font-size:0.8rem; font-weight:700; color:var(--primary);">${unit.code}｜STEP 03 開口挑戰（${lvlBadge}・${batchLabel}）</div>
             <h2 style="margin:2px 0 0; font-size:1.22rem;">${unit.title}</h2>
           </div>
           <div class="stage-progress-box">
@@ -279,24 +288,21 @@ export function renderSpeakScore(
             </div>
             <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
           </div>
-          <button class="btn btn-soft btn-sm" id="btn-top-ai-speak" ${isGeneratingAi || isRecording || isEvaluating ? 'disabled' : ''}>
-            ${isGeneratingAi ? 'AI 出題中...' : '✨ AI 出新題'}
-          </button>
         </div>
 
         <div class="cue-box">
           <strong>${engineBadge}</strong><br />
-          <span style="font-size:0.86rem; color:var(--ink-secondary);">像平常說話一樣溫和清楚唸即可（大吼破音會被扣到 1★ 喔）；點任何英文單字可看音素拆解。</span>
+          <span style="font-size:0.86rem; color:var(--ink-secondary);">像平常說話一樣溫和清楚唸即可（對著平板大吼破音會被扣到 1★ 喔）；點畫面英文單字可看發音動作提示。</span>
         </div>
 
         <div class="parent-tip-strip"><strong>陪練提示</strong><span>先聽 1 次示範，請孩子用自然音量清楚唸出母音與尾音；若遇到紅框字可點開看嘴型提示再挑戰。</span></div>
 
         <div class="card practice-card">
           <div class="speak-sentence-display">${tokenizeClickable(item.text, item.focus)}</div>
-          <div style="font-size:0.96rem; color:var(--ink-secondary); font-weight:600;">${item.zh}</div>
+          <div style="font-size:0.98rem; color:var(--ink-secondary); font-weight:600;">${item.zh}</div>
 
           <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
-            <button class="btn btn-secondary" id="btn-speak-demo" ${isRecording ? 'disabled' : ''}>示範 1.0x</button>
+            <button class="btn btn-secondary" id="btn-speak-demo" ${isRecording ? 'disabled' : ''}>🔊 示範 1.0x</button>
             <button class="btn btn-secondary" id="btn-speak-slow" ${isRecording ? 'disabled' : ''}>0.75x 慢速</button>
             <button class="btn btn-secondary" id="btn-speak-xslow" ${isRecording ? 'disabled' : ''}>0.5x 超慢速</button>
           </div>
@@ -305,7 +311,7 @@ export function renderSpeakScore(
             <button class="mic-btn ${isRecording ? 'recording' : ''}" id="btn-mic-toggle" ${isEvaluating ? 'disabled' : ''} aria-label="錄音">
               ${isEvaluating ? '…' : isRecording ? '■' : '●'}
             </button>
-            <div id="speak-status-line" style="font-size:0.9rem; font-weight:700; color:${isRecording ? 'var(--danger)' : 'var(--ink-secondary)'};">
+            <div id="speak-status-line" style="font-size:0.92rem; font-weight:700; color:${isRecording ? 'var(--danger)' : 'var(--ink-secondary)'};">
               ${
                 isEvaluating
                   ? 'AI 正在盲聽比對你的發音細節...'
@@ -333,8 +339,6 @@ export function renderSpeakScore(
   }
 
   function bindEvents(item) {
-    container.querySelector('#btn-top-ai-speak')?.addEventListener('click', handleGenerateAiSpeak);
-
     container.querySelectorAll('[data-xray]').forEach((el) => {
       el.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -430,10 +434,14 @@ export function renderSpeakScore(
           bestStarsPerItem.reduce((a, b) => a + b, 0) / Math.max(1, items.length)
         );
         const earned = Math.max(1, avgStars);
-        finalScore = recordUnitSkillScore(state, kid.id, unit.id, 'speak', earned, { unitCode: unit.code });
+        finalScore = recordUnitSkillScore(state, kid.id, unit.id, 'speak', earned, {
+          unitCode: unit.code,
+          level,
+          batchLabel
+        });
         finished = true;
         playSfx(finalScore.vaultReceipt?.newlyUnlocked?.length ? 'milestone' : earned === 5 ? 'star5' : 'vault');
-        onFinishUnitSkill();
+        if (onFinishUnitSkill) onFinishUnitSkill();
         render();
         triggerStarCelebration({ stars: earned, vaultReceipt: finalScore.vaultReceipt });
       }

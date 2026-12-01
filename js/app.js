@@ -1,38 +1,74 @@
 // =========================================================
-// Everyday English Studio V3 — Main Application Controller
-// - 3-Tier Difficulty Switcher (Lv.1 Entry Default / Lv.2 / Lv.3)
-// - 3-Voice Human Teacher Picker (Coral / Sage / Ash) per Kid
-// - Star Time Vault Passbook & One-Time PIN Vault Unlock
+// Everyday English Studio V4 — Main Application Controller
+// - Two Distinct Learning Pillars:
+//   1) 12 Phonics & Vocabulary Units (True Lv.1/Lv.2/Lv.3 12-word tiers + Header AI 12-word generator + 3 Steps)
+//   2) Standalone Reading Studio ("分級故事與小百科" with strict Lv.1/Lv.2/Lv.3 shelves)
+// - Kid Self-Coaching Cards, Enlarged 12-Word Tactile Wall & 30s Warmup Follow-Along Player
 // =========================================================
 
 import {
+  getActiveBatchId,
+  getAllSeenWordsForUnit,
   getKidMapStars,
   getKidVaultStats,
-  getUnitScores,
+  getUnitActiveLevel,
+  getUnitAiBatches,
+  getUnitAllLevelsSummary,
+  getUnitLevelScores,
   hydratePersistentState,
   loadState,
+  markWordHeard,
+  saveAiReading,
   saveState,
+  saveUnitAiBatch,
+  setActiveBatchId,
+  setUnitActiveLevel,
   VOICE_PROFILES
 } from './storage.js';
-import { analyzeWordPhonics } from './curriculum/phonics.js';
-import { buildUnitWordMap, DIFFICULTY_LEVELS, getUnitById, UNITS } from './curriculum/units.js';
-import { getGenreLabel, getReadingById, LEVEL_BADGES, READING_GENRES, READINGS } from './curriculum/readings.js';
-import { playSfx, speakText, stopSpeaking } from './audio.js';
+import { analyzeWordPhonics, renderColoredWordHtml } from './curriculum/phonics.js';
+import {
+  buildUnitWordMap,
+  DIFFICULTY_LEVELS,
+  getAllUnitBuiltInWords,
+  getUnitById,
+  getUnitLevelPack,
+  UNITS
+} from './curriculum/units.js';
+import {
+  filterReadings,
+  getGenreLabel,
+  getReadingById,
+  LEVEL_BADGES,
+  READING_GENRES,
+  READINGS
+} from './curriculum/readings.js';
+import { generateFreshReading, generateUnitWordBatch } from './openrouter.js';
+import { playSfx, prebakeAudioBatch, speakText, stopSpeaking } from './audio.js';
 import { renderSoundEar } from './modes/soundEar.js';
 import { renderWordSpelling } from './modes/wordSpelling.js';
 import { renderSpeakScore } from './modes/speakScore.js';
 import { renderDailyReading } from './modes/dailyReading.js';
 import { openPinGate, openSettingsModal, openStarVaultModal } from './parentPanel.js';
 
-const UNIT_WORD_MAP = buildUnitWordMap();
 const state = loadState();
+let UNIT_WORD_MAP = buildUnitWordMap(state.kids);
 
 let currentKidId = state.deviceDefaultKid || null;
-let homeTab = 'units';
-let libraryFilter = 'all';
+let homeTab = 'units'; // 'units' | 'library'
+let libraryGenreFilter = 'all';
+let libraryUnitFilter = 'all';
+let isGeneratingShelfStory = false;
+
 let currentView = currentKidId ? 'home' : 'launcher';
 let activeUnitId = null;
 let activeReadingId = null;
+
+// Unit Hub transient states (12-word warmup player & AI batch generation)
+let warmupRunId = 0;
+let isWarmupPlaying = false;
+let warmupHighlightIdx = -1;
+let isGeneratingUnitBatch = false;
+let unitBatchStatusText = '';
 
 // DOM refs
 const topBar = document.getElementById('top-bar');
@@ -41,6 +77,10 @@ const wordXrayModal = document.getElementById('word-xray-modal');
 const modalBackdrop = document.getElementById('modal-backdrop');
 const modalDialog = document.getElementById('modal-dialog');
 const toastContainer = document.getElementById('toast-container');
+
+function refreshWordMap() {
+  UNIT_WORD_MAP = buildUnitWordMap(state.kids);
+}
 
 export function renderStarsHtml(count = 0, size = 'md') {
   const n = Math.max(0, Math.min(5, Math.round(count)));
@@ -65,31 +105,34 @@ function activeKidVoice() {
   return state.kids[currentKidId]?.voice || 'coral';
 }
 
-function activeKidLevel() {
-  if (!currentKidId) return 'lv1';
-  return state.kids[currentKidId]?.level || 'lv1';
+function stopWarmupLoop() {
+  warmupRunId += 1;
+  isWarmupPlaying = false;
+  warmupHighlightIdx = -1;
 }
 
 function hideWordXray() {
   wordXrayModal.classList.add('hidden');
 }
 
-function showWordXray(rawWord) {
-  const lvl = activeKidLevel();
+function showWordXray(rawWord, explicitLevel = null) {
+  const kid = currentKidId ? state.kids[currentKidId] : null;
+  const lvl = explicitLevel || (kid && activeUnitId ? getUnitActiveLevel(kid, activeUnitId) : kid?.level || 'lv1');
   const voice = activeKidVoice();
   const info = analyzeWordPhonics(rawWord, UNIT_WORD_MAP, lvl);
   if (!info) return;
 
+  if (kid) markWordHeard(state, kid.id, info.word);
   playSfx('tap');
   speakText(info.word, { state, voice, rate: 0.94 });
 
-  let zhOpen = false;
+  let zhOpen = true;
   let activeChunkHint = info.mainHint;
 
   function draw() {
     const chunksHtml = info.chunks
       .map(
-        (c, i) => `<button class="ph-tile type-${c.type}" data-xc="${i}" style="min-width:50px; min-height:52px; font-size:1.35rem; padding:6px 12px;" title="點看這段拼音規則">
+        (c, i) => `<button class="ph-tile type-${c.type}" data-xc="${i}" style="min-width:52px; min-height:54px; font-size:1.38rem; padding:6px 13px;" title="點看這段發音動作">
           ${c.text}
         </button>`
       )
@@ -97,26 +140,29 @@ function showWordXray(rawWord) {
 
     wordXrayModal.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <strong style="font-family:var(--font-en); font-size:1.55rem;">${info.word}</strong>
+        <div style="display:flex; align-items:baseline; gap:10px;">
+          <strong style="font-family:var(--font-en); font-size:1.65rem;">${info.word}</strong>
+          ${info.zh && zhOpen ? `<span style="font-size:0.95rem; font-weight:700; color:var(--primary);">${info.zh}</span>` : ''}
+        </div>
         <button class="btn btn-secondary btn-sm" id="xray-close" style="min-height:34px; padding:4px 10px;">✕</button>
       </div>
       <div class="chunk-row" style="justify-content:flex-start; margin-bottom:12px;">${chunksHtml}</div>
-      <div style="font-size:0.88rem; color:var(--ink-secondary); background:var(--bg-page); padding:10px 12px; border-radius:10px; margin-bottom:12px;">
+      <div style="font-size:0.9rem; line-height:1.55; color:var(--ink); background:var(--bg-page); border:1px solid var(--border); padding:10px 13px; border-radius:12px; margin-bottom:12px;">
         ${activeChunkHint}
       </div>
       ${
         info.example
-          ? `<div style="font-family:var(--font-en); font-size:0.9rem; color:var(--ink-secondary); margin-bottom:12px;">短句：${info.example}</div>`
+          ? `<div style="font-family:var(--font-en); font-size:0.94rem; font-weight:600; color:var(--ink-secondary); margin-bottom:12px;">例句：${info.example}</div>`
           : ''
       }
       <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-        <button class="btn btn-primary btn-sm" id="xray-play">正常 1.0x</button>
+        <button class="btn btn-primary btn-sm" id="xray-play">🔊 正常 1.0x</button>
         <button class="btn btn-secondary btn-sm" id="xray-slow">0.75x 慢速</button>
         <button class="btn btn-secondary btn-sm" id="xray-xslow">0.5x 超慢</button>
-        ${info.example ? `<button class="btn btn-secondary btn-sm" id="xray-ex">聽短句</button>` : ''}
+        ${info.example ? `<button class="btn btn-soft btn-sm" id="xray-ex">聽例句</button>` : ''}
         ${
           info.zh
-            ? `<button class="btn btn-soft btn-sm" id="xray-zh">${zhOpen ? `中文：${info.zh}` : '看中文'}</button>`
+            ? `<button class="btn btn-secondary btn-sm" id="xray-zh">${zhOpen ? '隱藏中文' : '看中文'}</button>`
             : ''
         }
       </div>
@@ -136,7 +182,9 @@ function showWordXray(rawWord) {
         const ch = info.chunks[Number(b.dataset.xc)];
         if (ch) {
           playSfx('tap');
-          activeChunkHint = ch.hint || `「${ch.text}」：和前後音素連成整個單字「${info.word}」一起唸，點下方 0.5x 聽完整慢速發音。`;
+          activeChunkHint =
+            ch.hint ||
+            `「${ch.text}」：跟前後的聲音像溜滑梯一樣連成整個字「${info.word}」一起唸，點下方 0.5x 超慢速聽聽看！`;
           draw();
         }
       });
@@ -147,51 +195,22 @@ function showWordXray(rawWord) {
   draw();
 }
 
-function renderKidControlStrip(kid) {
-  const curLevel = kid.level || 'lv1';
+function renderVoicePickerHtml(kid) {
   const curVoice = kid.voice || 'coral';
-
-  const levelBtns = DIFFICULTY_LEVELS.map(
-    (lv) => `<button class="seg-tab ${curLevel === lv.id ? 'active' : ''}" data-set-level="${lv.id}" title="${lv.desc}">
-      ${lv.short}
-    </button>`
-  ).join('');
-
-  const voiceBtns = VOICE_PROFILES.map(
+  const btns = VOICE_PROFILES.map(
     (vp) => `<button class="seg-tab ${curVoice === vp.id ? 'active' : ''}" data-set-voice="${vp.id}" title="${vp.desc}">
       🔊 ${vp.shortLabel}
     </button>`
   ).join('');
-
   return `
-    <div class="kid-control-strip">
-      <div class="kid-control-group">
-        <span class="kid-control-label">學習階梯</span>
-        <div class="segmented-tabs">${levelBtns}</div>
-      </div>
-      <div class="kid-control-group">
-        <span class="kid-control-label">發音老師</span>
-        <div class="segmented-tabs">${voiceBtns}</div>
-      </div>
+    <div class="voice-picker-inline">
+      <span class="kid-control-label">發音老師</span>
+      <div class="segmented-tabs">${btns}</div>
     </div>
   `;
 }
 
-function bindKidControlStrip(container, kid, onRefresh) {
-  container.querySelectorAll('[data-set-level]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const nextLvl = btn.dataset.setLevel;
-      if (kid.level === nextLvl) return;
-      kid.level = nextLvl;
-      saveState(state);
-      playSfx('tap');
-      const lvObj = DIFFICULTY_LEVELS.find((l) => l.id === nextLvl);
-      showToast(`已切換為 ${lvObj?.label || nextLvl}：${lvObj?.desc || ''}`);
-      updateTopBar();
-      onRefresh();
-    });
-  });
-
+function bindVoicePicker(container, kid, onRefresh) {
   container.querySelectorAll('[data-set-voice]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextVoice = btn.dataset.setVoice;
@@ -201,9 +220,37 @@ function bindKidControlStrip(container, kid, onRefresh) {
       const vp = VOICE_PROFILES.find((v) => v.id === nextVoice) || VOICE_PROFILES[0];
       speakText(vp.sample, { state, voice: nextVoice, rate: 1.0 });
       showToast(`發音老師已切換為：${vp.label}`);
+      updateTopBar();
       onRefresh();
     });
   });
+}
+
+function resolveUnitActivePack(kid, unit, level) {
+  const builtIn = getUnitLevelPack(unit, level);
+  const chosenId = getActiveBatchId(kid, unit.id, level);
+  if (chosenId !== 'builtin') {
+    const batches = getUnitAiBatches(kid, unit.id, level);
+    const found = batches.find((b) => b.id === chosenId);
+    if (found && Array.isArray(found.words) && found.words.length) {
+      return {
+        isAi: true,
+        batchId: found.id,
+        batchLabel: `AI 新詞組 #${found.index}`,
+        words: found.words,
+        earPairs: found.earPairs || builtIn.earPairs,
+        speakItems: found.speakItems || builtIn.speakItems
+      };
+    }
+  }
+  return {
+    isAi: false,
+    batchId: 'builtin',
+    batchLabel: '課本標準 12 字',
+    words: builtIn.words,
+    earPairs: builtIn.earPairs,
+    speakItems: builtIn.speakItems
+  };
 }
 
 function updateTopBar() {
@@ -219,9 +266,11 @@ function updateTopBar() {
   topBar.classList.remove('hidden');
 
   const vStats = getKidVaultStats(kid);
+  const voiceObj = VOICE_PROFILES.find((v) => v.id === kid.voice) || VOICE_PROFILES[0];
   document.getElementById('header-avatar').textContent = kid.name[0];
   document.getElementById('header-kid-name').textContent = kid.name;
-  document.getElementById('header-kid-level').textContent = (kid.level || 'lv1').toUpperCase();
+  const voiceEl = document.getElementById('header-kid-voice');
+  if (voiceEl) voiceEl.textContent = voiceObj.name;
   document.getElementById('header-vault-stars').textContent = vStats.lifetime;
   document.getElementById('header-stars').textContent = getKidMapStars(kid);
 
@@ -240,15 +289,26 @@ function updateTopBar() {
     backBtn.classList.add('hidden');
   } else {
     backBtn.classList.remove('hidden');
-    if (['sound', 'spell', 'speak', 'read'].includes(currentView)) {
+    if (['sound', 'spell', 'speak'].includes(currentView)) {
       const u = getUnitById(activeUnitId);
       backLabel.textContent = `返回 ${u.code}`;
     } else if (currentView === 'libraryRead') {
-      backLabel.textContent = '返回閱讀室';
+      backLabel.textContent = '返回故事書櫃';
     } else {
-      backLabel.textContent = '課程總覽';
+      backLabel.textContent = '返回訓練室';
     }
   }
+}
+
+function countClearedLevels(kid) {
+  let cleared = 0;
+  for (const u of UNITS) {
+    const sum = getUnitAllLevelsSummary(kid, u.id);
+    if (sum.lv1.total >= 9) cleared += 1;
+    if (sum.lv2.total >= 9) cleared += 1;
+    if (sum.lv3.total >= 9) cleared += 1;
+  }
+  return cleared;
 }
 
 function renderLauncher() {
@@ -263,8 +323,9 @@ function renderLauncher() {
   mainView.innerHTML = `
     <div class="launcher-wrap">
       <div class="launcher-header">
+        <span class="studio-kicker">YOUTH ENGLISH STUDIO V4</span>
         <h1>Everyday English Studio</h1>
-        <p>自然發音、單字拼寫、盲聽口說評分與分級故事閱讀</p>
+        <p>三階自然發音單字工作台 × 獨立分級故事與科學小百科</p>
       </div>
 
       <div class="profile-cards-grid">
@@ -275,10 +336,11 @@ function renderLauncher() {
           </div>
           <div>
             <h2>Sean</h2>
+            <div style="font-size:0.88rem; color:var(--ink-secondary); margin-top:2px;">專屬松林綠學習桌</div>
           </div>
           <div class="profile-select-stats">
-            <span>${LEVEL_BADGES[sean.level || 'lv1']}</span>
-            <span>聲音：${voiceLabel(sean.voice)}</span>
+            <span>老師：${voiceLabel(sean.voice)}</span>
+            <span>點亮階梯：${countClearedLevels(sean)}</span>
             <span>本輪 ${getKidMapStars(sean)} ★</span>
           </div>
         </button>
@@ -290,10 +352,11 @@ function renderLauncher() {
           </div>
           <div>
             <h2>Kadrian</h2>
+            <div style="font-size:0.88rem; color:var(--ink-secondary); margin-top:2px;">專屬星空靛學習桌</div>
           </div>
           <div class="profile-select-stats">
-            <span>${LEVEL_BADGES[kadrian.level || 'lv1']}</span>
-            <span>聲音：${voiceLabel(kadrian.voice)}</span>
+            <span>老師：${voiceLabel(kadrian.voice)}</span>
+            <span>點亮階梯：${countClearedLevels(kadrian)}</span>
             <span>本輪 ${getKidMapStars(kadrian)} ★</span>
           </div>
         </button>
@@ -303,7 +366,7 @@ function renderLauncher() {
         ${
           !hasKey
             ? `<button class="btn btn-soft btn-sm" id="launcher-unlock-vault">🔐 輸入 4 位數家庭密碼啟用雲端 AI（每台 iPad 只需一次）</button>`
-            : `<span style="font-size:0.84rem; color:var(--success); font-weight:700;">✓ 雲端 AI 與三款真人語音已永久就緒</span>`
+            : `<span style="font-size:0.86rem; color:var(--success); font-weight:700;">✓ 雲端 AI、盲聽評分與三款真人語音已就緒</span>`
         }
         <button class="btn btn-secondary btn-sm" id="launcher-settings">設定與學習紀錄</button>
       </div>
@@ -325,9 +388,9 @@ function renderLauncher() {
 
 function renderHome() {
   const kid = state.kids[currentKidId];
-  const level = kid.level || 'lv1';
   const vStats = getKidVaultStats(kid);
   const stages = Array.from(new Set(UNITS.map((u) => u.stage)));
+  const totalLibCount = READINGS.length + (kid.savedAiReadings || []).length;
 
   let tabContent = '';
 
@@ -341,26 +404,33 @@ function renderHome() {
             <div class="units-grid">
               ${stageUnits
                 .map((u) => {
-                  const sc = getUnitScores(kid, u.id);
+                  const sum = getUnitAllLevelsSummary(kid, u.id);
+                  const curUnitLvl = getUnitActiveLevel(kid, u.id);
                   const isCurrent = u.id === kid.currentUnitId;
-                  const unitSum = sc.sound + sc.spell + sc.speak + sc.read;
                   return `
                     <button class="unit-card ${isCurrent ? 'current-focus' : ''}" data-open-unit="${u.id}">
                       <div>
                         <div class="unit-card-head">
-                          <span class="unit-code ${u.priority ? 'priority' : ''}">${u.code}${u.priority ? '・重點' : ''}</span>
-                          <span style="font-size:0.84rem; font-weight:700; color:${unitSum > 0 ? 'var(--star-gold)' : 'var(--ink-muted)'};">
-                            ${unitSum} / 20 ★
+                          <span class="unit-code ${u.priority ? 'priority' : ''}">${u.code}${u.priority ? '・核心必練' : ''}</span>
+                          <span class="unit-star-total ${sum.grandTotal > 0 ? 'lit' : ''}">
+                            ${sum.grandTotal} / 45 ★
                           </span>
                         </div>
                         <h3 style="margin-top:10px;">${u.title}</h3>
                         <p>${u.subtitle}</p>
                       </div>
-                      <div class="unit-skill-dots">
-                        <div class="mini-skill-score ${sc.sound ? 'has-score' : ''}"><span>辨音</span><strong>${sc.sound ? `${sc.sound}★` : '—'}</strong></div>
-                        <div class="mini-skill-score ${sc.spell ? 'has-score' : ''}"><span>拼寫</span><strong>${sc.spell ? `${sc.spell}★` : '—'}</strong></div>
-                        <div class="mini-skill-score ${sc.speak ? 'has-score' : ''}"><span>口說</span><strong>${sc.speak ? `${sc.speak}★` : '—'}</strong></div>
-                        <div class="mini-skill-score ${sc.read ? 'has-score' : ''}"><span>讀聽</span><strong>${sc.read ? `${sc.read}★` : '—'}</strong></div>
+                      <div class="unit-tier-badges">
+                        ${['lv1', 'lv2', 'lv3']
+                          .map((lvKey, i) => {
+                            const lvTot = sum[lvKey].total;
+                            const isCleared = lvTot >= 12;
+                            const isAct = curUnitLvl === lvKey;
+                            return `<div class="tier-mini-pill ${lvTot > 0 ? 'has-score' : ''} ${isCleared ? 'cleared' : ''} ${isAct ? 'current-tier' : ''}">
+                              <span>Lv.${i + 1}</span>
+                              <strong>${lvTot > 0 ? `${lvTot}/15★` : '0/15'}</strong>
+                            </div>`;
+                          })
+                          .join('')}
                       </div>
                     </button>
                   `;
@@ -372,90 +442,141 @@ function renderHome() {
       })
       .join('');
   } else {
-    const rawReadings = [...(kid.savedAiReadings || []), ...READINGS];
-    // Sort readings matching kid's current level first!
-    const allReadings = rawReadings.sort((a, b) => {
-      const am = (a.level || 'lv2') === level ? 0 : 1;
-      const bm = (b.level || 'lv2') === level ? 0 : 1;
-      return am - bm;
+    // Pillar 2: Standalone Reading Studio Shelf ("分級故事與小百科")
+    const rawPool = [...(kid.savedAiReadings || []), ...READINGS];
+    const rLevelFilter = kid.readingLevel || 'lv1';
+    const filtered = filterReadings({
+      allReadings: rawPool,
+      levelFilter: rLevelFilter,
+      genreFilter: libraryGenreFilter,
+      unitFilter: libraryUnitFilter
     });
 
-    const filtered = allReadings.filter((r) => {
-      if (libraryFilter === 'all') return true;
-      if (libraryFilter === 'lv1') return (r.level || 'lv2') === 'lv1';
-      if (libraryFilter === 'ai') return (r.id || '').startsWith('ai-');
-      return (r.genreId || 'daily') === libraryFilter;
-    });
+    const countByLvl = (lv) => rawPool.filter((r) => (r.level || 'lv2') === lv).length;
     const aiCount = (kid.savedAiReadings || []).length;
-    const lv1Count = allReadings.filter((r) => (r.level || 'lv2') === 'lv1').length;
+    const activeLvlForGen = ['lv1', 'lv2', 'lv3'].includes(rLevelFilter) ? rLevelFilter : 'lv1';
+    const activeGenLabel = LEVEL_BADGES[activeLvlForGen] || 'Lv.1 入門';
 
     tabContent = `
-      <div class="filter-row">
-        <button class="btn ${libraryFilter === 'all' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-lib-filter="all">全部（${allReadings.length}）</button>
-        <button class="btn ${libraryFilter === 'lv1' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-lib-filter="lv1">🌱 入門短篇（${lv1Count}）</button>
-        ${READING_GENRES.map((g) => {
-          const cnt = allReadings.filter((r) => (r.genreId || 'daily') === g.id).length;
-          return `<button class="btn ${libraryFilter === g.id ? 'btn-primary' : 'btn-secondary'} btn-sm" data-lib-filter="${g.id}">${g.label}（${cnt}）</button>`;
-        }).join('')}
-        ${aiCount ? `<button class="btn ${libraryFilter === 'ai' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-lib-filter="ai">AI 收藏（${aiCount}）</button>` : ''}
+      <div class="reading-shelf-controls card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <strong style="font-size:0.95rem;">1. 選擇閱讀難度階梯（篇目嚴格依程度分級）</strong>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btn-shelf-ai-gen" ${isGeneratingShelfStory ? 'disabled' : ''}>
+            ${isGeneratingShelfStory ? '✨ AI 正在寫新故事並預錄語音...' : `✨ 用 AI 新寫一篇（${activeGenLabel}）`}
+          </button>
+        </div>
+
+        <div class="segmented-tabs" style="flex-wrap:wrap; justify-content:flex-start;">
+          <button class="seg-tab ${rLevelFilter === 'lv1' ? 'active' : ''}" data-r-lvl="lv1">🌱 Lv.1 入門繪本（${countByLvl('lv1')}）</button>
+          <button class="seg-tab ${rLevelFilter === 'lv2' ? 'active' : ''}" data-r-lvl="lv2">🌿 Lv.2 日常故事（${countByLvl('lv2')}）</button>
+          <button class="seg-tab ${rLevelFilter === 'lv3' ? 'active' : ''}" data-r-lvl="lv3">🌳 Lv.3 知識百科（${countByLvl('lv3')}）</button>
+          <button class="seg-tab ${rLevelFilter === 'all' ? 'active' : ''}" data-r-lvl="all">全部程度（${rawPool.length}）</button>
+          ${aiCount ? `<button class="seg-tab ${rLevelFilter === 'ai' ? 'active' : ''}" data-r-lvl="ai">✨ AI 收藏（${aiCount}）</button>` : ''}
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding-top:6px; border-top:1px solid var(--border);">
+          <div class="filter-row" style="margin:0;">
+            <button class="btn ${libraryGenreFilter === 'all' ? 'btn-primary' : 'btn-secondary'} btn-sm" data-lib-genre="all">全部主題</button>
+            ${READING_GENRES.map(
+              (g) => `<button class="btn ${libraryGenreFilter === g.id ? 'btn-primary' : 'btn-secondary'} btn-sm" data-lib-genre="${g.id}">${g.label}</button>`
+            ).join('')}
+          </div>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span style="font-size:0.82rem; font-weight:700; color:var(--ink-muted);">搭配發音課：</span>
+            <select id="sel-lib-unit" class="form-select" style="width:auto; min-width:170px; padding:6px 10px; font-size:0.85rem;">
+              <option value="all" ${libraryUnitFilter === 'all' ? 'selected' : ''}>全部單元主題</option>
+              ${UNITS.map(
+                (u) => `<option value="${u.id}" ${libraryUnitFilter === u.id ? 'selected' : ''}>${u.code}｜${u.title.slice(0, 11)}</option>`
+              ).join('')}
+            </select>
+          </div>
+        </div>
       </div>
-      <div class="library-grid">
-        ${filtered
-          .map((r) => {
-            const sc = kid.readingScores?.[r.id] || 0;
-            const u = getUnitById(r.unitId);
-            const gLabel = getGenreLabel(r.genreId || 'daily');
-            const lvlBadge = LEVEL_BADGES[r.level || 'lv2'] || 'Lv.2 基礎';
-            return `
-              <button class="library-card" data-open-reading="${r.id}">
-                <div>
-                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-                    <div style="display:flex; gap:6px; align-items:center;">
-                      <span class="reading-tag ${r.genreId && r.genreId !== 'daily' ? 'fact' : ''}">${gLabel}</span>
-                      <span class="reading-tag">${lvlBadge}</span>
-                    </div>
-                    <span style="font-size:0.78rem; color:var(--ink-muted); font-weight:600;">${u.code}</span>
-                  </div>
-                  <div style="font-size:1.05rem; font-weight:700; color:var(--ink);">${r.titleZh}</div>
-                  <div style="font-family:var(--font-en); font-size:0.88rem; color:var(--ink-secondary); margin-top:2px;">${r.titleEn}</div>
-                </div>
-                <div style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; border-top:1px solid var(--border);">
-                  <span>${sc > 0 ? renderStarsHtml(sc, 'sm') : '<span style="font-size:0.8rem; color:var(--ink-muted);">尚未測驗</span>'}</span>
-                  <span style="font-size:0.84rem; font-weight:700; color:var(--primary);">閱讀與聽力 →</span>
-                </div>
-              </button>
-            `;
-          })
-          .join('')}
-      </div>
+
+      ${
+        filtered.length === 0
+          ? `<div class="card practice-card" style="padding:36px 24px;">
+               <div style="font-size:1.05rem; font-weight:700;">此篩選條件目前還沒有故事</div>
+               <p style="margin:0; color:var(--ink-secondary); font-size:0.92rem;">點上方「✨ 用 AI 新寫一篇」，立刻為這個分類創作專屬故事！</p>
+             </div>`
+          : `<div class="library-grid">
+               ${filtered
+                 .map((r) => {
+                   const sc = kid.readingScores?.[r.id] || 0;
+                   const u = getUnitById(r.unitId);
+                   const gLabel = getGenreLabel(r.genreId || 'daily');
+                   const rLvl = r.level || 'lv2';
+                   const lvlBadge = LEVEL_BADGES[rLvl] || 'Lv.2 基礎';
+                   const firstLine = r.lines?.[0]?.en || '';
+                   return `
+                     <button class="library-card" data-open-reading="${r.id}">
+                       <div>
+                         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+                           <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                             <span class="reading-tag level-pill-${rLvl}">${lvlBadge}</span>
+                             <span class="reading-tag ${r.genreId && r.genreId !== 'daily' ? 'fact' : ''}">${gLabel}</span>
+                           </div>
+                           <span style="font-size:0.78rem; color:var(--ink-muted); font-weight:700;">${u.code}</span>
+                         </div>
+                         <div style="font-size:1.08rem; font-weight:800; color:var(--ink);">${r.titleZh}</div>
+                         <div style="font-family:var(--font-en); font-size:0.9rem; font-weight:600; color:var(--primary); margin-top:2px;">${r.titleEn}</div>
+                         <div style="font-family:var(--font-en); font-size:0.84rem; color:var(--ink-muted); margin-top:8px;">“${firstLine}”</div>
+                       </div>
+                       <div style="display:flex; justify-content:space-between; align-items:center; padding-top:10px; border-top:1px solid var(--border);">
+                         <span>${sc > 0 ? renderStarsHtml(sc, 'sm') : '<span style="font-size:0.8rem; color:var(--ink-muted);">尚未測驗</span>'}</span>
+                         <span style="font-size:0.86rem; font-weight:800; color:var(--primary);">開始閱讀 →</span>
+                       </div>
+                     </button>
+                   `;
+                 })
+                 .join('')}
+             </div>`
+      }
     `;
   }
 
-  const totalLibCount = READINGS.length + (kid.savedAiReadings || []).length;
   mainView.innerHTML = `
-    <div class="home-top-row">
-      <div>
+    <div class="home-hero-banner">
+      <div style="flex:1 1 340px;">
+        <div class="studio-kicker">PERSONALIZED YOUTH STUDIO</div>
         <h1>${kid.name} 的英語訓練室</h1>
-        <p>${homeTab === 'units' ? '從適合目前的難度階梯出發，每次練習獲得的星星都會自動存入上方的「時光金庫」。' : `探索 ${totalLibCount} 篇分級故事與真實小百科，也可隨時用 AI 生成新故事。`}</p>
+        <p>${
+          homeTab === 'units'
+            ? '點進任一課即可選擇 Lv.1～Lv.3 不同難度的 12 個單字，也能用 AI 無限換新單字！'
+            : `獨立分級閱讀館：收錄 ${totalLibCount} 篇繪本短句、生活對話與科學小百科。`
+        }</p>
       </div>
-      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <div style="display:flex; flex-direction:column; align-items:flex-end; gap:8px; flex-shrink:0;">
         <button class="btn btn-vault-home btn-sm" id="btn-home-vault">
           ★ 打開時光金庫存摺（${vStats.lifetime} ★）
         </button>
-        <div class="segmented-tabs">
-          <button class="seg-tab ${homeTab === 'units' ? 'active' : ''}" data-home-tab="units">課程路徑（12 單元）</button>
-          <button class="seg-tab ${homeTab === 'library' ? 'active' : ''}" data-home-tab="library">故事與小百科（${totalLibCount} 篇）</button>
-        </div>
+        ${renderVoicePickerHtml(kid)}
       </div>
     </div>
 
-    ${renderKidControlStrip(kid)}
+    <div class="pillar-switcher">
+      <button class="pillar-tab ${homeTab === 'units' ? 'active' : ''}" data-home-tab="units">
+        <span class="pillar-icon">🎯</span>
+        <div>
+          <strong>自然發音與單字課（12 單元）</strong>
+          <small>三階共 432 個單字 ＋ AI 無限擴充新詞</small>
+        </div>
+      </button>
+      <button class="pillar-tab ${homeTab === 'library' ? 'active' : ''}" data-home-tab="library">
+        <span class="pillar-icon">📖</span>
+        <div>
+          <strong>分級故事與小百科（${totalLibCount} 篇）</strong>
+          <small>獨立閱讀訓練・Lv.1 入門到 Lv.3 科普</small>
+        </div>
+      </button>
+    </div>
 
     ${tabContent}
   `;
 
-  bindKidControlStrip(mainView, kid, () => renderHome());
-
+  bindVoicePicker(mainView, kid, () => renderHome());
   mainView.querySelector('#btn-home-vault')?.addEventListener('click', openKidVaultFlow);
 
   mainView.querySelectorAll('[data-home-tab]').forEach((btn) => {
@@ -477,19 +598,68 @@ function renderHome() {
     });
   });
 
-  mainView.querySelectorAll('[data-lib-filter]').forEach((btn) => {
+  mainView.querySelectorAll('[data-r-lvl]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      libraryFilter = btn.dataset.libFilter;
+      kid.readingLevel = btn.dataset.rLvl;
+      saveState(state);
+      playSfx('tap');
       renderHome();
     });
+  });
+
+  mainView.querySelectorAll('[data-lib-genre]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      libraryGenreFilter = btn.dataset.libGenre;
+      playSfx('tap');
+      renderHome();
+    });
+  });
+
+  mainView.querySelector('#sel-lib-unit')?.addEventListener('change', (e) => {
+    libraryUnitFilter = e.target.value || 'all';
+    playSfx('tap');
+    renderHome();
+  });
+
+  mainView.querySelector('#btn-shelf-ai-gen')?.addEventListener('click', async () => {
+    if (isGeneratingShelfStory) return;
+    if (!state.openrouter.apiKey) {
+      openQuickUnlockFlow();
+      return;
+    }
+    const targetLvl = ['lv1', 'lv2', 'lv3'].includes(kid.readingLevel) ? kid.readingLevel : 'lv1';
+    const targetGenre = libraryGenreFilter !== 'all' ? libraryGenreFilter : 'animals';
+    const targetUnit = getUnitById(libraryUnitFilter !== 'all' ? libraryUnitFilter : kid.currentUnitId || 'u01-ae');
+    isGeneratingShelfStory = true;
+    renderHome();
+    try {
+      const passage = await generateFreshReading({
+        state,
+        unit: targetUnit,
+        genreId: targetGenre,
+        level: targetLvl
+      });
+      await prebakeAudioBatch(
+        passage.lines.map((l) => l.en),
+        { state, voice: kid.voice || 'coral', timeoutMs: 8000 }
+      );
+      saveAiReading(state, kid.id, passage);
+      isGeneratingShelfStory = false;
+      activeReadingId = passage.id;
+      currentView = 'libraryRead';
+      playSfx('ok');
+      showToast(`已生成全新故事：${passage.titleZh}`);
+      renderApp();
+    } catch (err) {
+      isGeneratingShelfStory = false;
+      showToast(err.message);
+      renderHome();
+    }
   });
 
   mainView.querySelectorAll('[data-open-reading]').forEach((btn) => {
     btn.addEventListener('click', () => {
       activeReadingId = btn.dataset.openReading;
-      const saved = (kid.savedAiReadings || []).find((x) => x.id === activeReadingId);
-      const r = saved || getReadingById(activeReadingId);
-      activeUnitId = r.unitId;
       currentView = 'libraryRead';
       playSfx('tap');
       renderApp();
@@ -501,101 +671,377 @@ function renderUnitHub() {
   const kid = state.kids[currentKidId];
   const unit = getUnitById(activeUnitId || kid.currentUnitId);
   activeUnitId = unit.id;
-  const sc = getUnitScores(kid, unit.id);
-  const unitTotal = sc.sound + sc.spell + sc.speak + sc.read;
-  const lvlLabel = LEVEL_BADGES[kid.level || 'lv1'] || 'Lv.1 入門';
 
-  mainView.innerHTML = `
-    <div class="unit-banner">
-      <div style="flex:1; min-width:260px;">
-        <span class="unit-code ${unit.priority ? 'priority' : ''}">${unit.code}・${unit.stage}</span>
-        <h1>${unit.title}</h1>
-        <div style="font-size:0.94rem; color:var(--ink-secondary);">${unit.subtitle}</div>
-        <div class="unit-banner-words">
-          ${unit.words.map((w) => `<button class="word-pill" data-xray-pill="${w.word}">${w.word}</button>`).join('')}
+  const level = getUnitActiveLevel(kid, unit.id);
+  const allSummary = getUnitAllLevelsSummary(kid, unit.id);
+  const sc = getUnitLevelScores(kid, unit.id, level);
+  const levelTotal = sc.sound + sc.spell + sc.speak;
+  const lvlObj = DIFFICULTY_LEVELS.find((l) => l.id === level) || DIFFICULTY_LEVELS[0];
+
+  const activePack = resolveUnitActivePack(kid, unit, level);
+  const aiBatches = getUnitAiBatches(kid, unit.id, level);
+  const voice = kid.voice || 'coral';
+
+  // 1. Level Ladder Cards inside Unit
+  const levelCardsHtml = DIFFICULTY_LEVELS.map((lv) => {
+    const isCur = lv.id === level;
+    const sumLv = allSummary[lv.id]?.total || 0;
+    return `
+      <button class="unit-lvl-card ${isCur ? 'active' : ''}" data-unit-lvl="${lv.id}">
+        <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
+          <strong>${lv.label}</strong>
+          <span class="unit-lvl-stars ${sumLv > 0 ? 'lit' : ''}">${sumLv} / 15 ★</span>
         </div>
-        <div style="font-size:0.78rem; color:var(--ink-muted); margin-top:6px;">點上方任一單字即刻聽真人秒發音，並查看自然發音音素拆解。</div>
+        <small>${lv.desc}</small>
+      </button>
+    `;
+  }).join('');
+
+  // 2. Kid-Friendly Self-Coaching Mouth/Action Cards
+  const kidTipsHtml = (unit.kidTips || [])
+    .map(
+      (tip) => `
+      <div class="kid-coach-card">
+        <div class="kid-coach-head">
+          <span class="kid-coach-icon">${tip.icon || '💡'}</span>
+          <strong>${tip.title}</strong>
+        </div>
+        <p>${tip.desc}</p>
+        ${
+          Array.isArray(tip.demoWords) && tip.demoWords.length
+            ? `<div class="kid-coach-demos">
+                 ${tip.demoWords
+                   .map((dw) => `<button class="demo-sound-chip" data-demo-word="${dw}">🔊 聽 ${dw}</button>`)
+                   .join('')}
+               </div>`
+            : ''
+        }
       </div>
-      <div style="text-align:right; min-width:130px;">
-        <div style="font-size:0.8rem; color:var(--ink-muted); font-weight:600;">本單元本輪星數</div>
-        <div style="font-size:1.85rem; font-weight:800; color:var(--star-gold);">${unitTotal} <span style="font-size:1rem; color:var(--ink-muted);">/ 20 ★</span></div>
-      </div>
-    </div>
+    `
+    )
+    .join('');
 
-    ${renderKidControlStrip(kid)}
-
-    <div class="parent-tip-strip"><strong>陪練提示</strong><span>${unit.parentTip}</span></div>
-
-    <div class="skills-grid">
-      <button class="skill-launch-card" data-start-skill="sound">
-        <div>
-          <span class="skill-step-num">STEP 01｜聽與拼讀（${lvlLabel}）</span>
-          <h3>發音與辨音（Sound &amp; Ear）</h3>
-          <p>用音素積木拼出單字，並在易混詞對中訓練耳朵精準分辨，支援 AI 隨機出新詞。</p>
-        </div>
-        <div class="skill-card-footer">
-          ${renderStarsHtml(sc.sound, 'md')}
-          <span style="font-size:0.88rem; font-weight:700; color:var(--primary);">${sc.sound ? '再練存星星 →' : '開始練習 →'}</span>
-        </div>
+  // 3. Batch Switcher Tabs ([課本標準 12 字] + [AI 新詞組 #1, #2...])
+  const batchTabsHtml = `
+    <div class="batch-tabs-row">
+      <button class="batch-tab ${!activePack.isAi ? 'active' : ''}" data-pick-batch="builtin">
+        📘 課本標準 12 字
       </button>
-
-      <button class="skill-launch-card" data-start-skill="spell">
-        <div>
-          <span class="skill-step-num">STEP 02｜寫（${lvlLabel}）</span>
-          <h3>單字拼寫（Word Spelling）</h3>
-          <p>聽極速真人發音與短句，用防破梗字母鍵盤拼出單字，支援 AI 換新單字。</p>
-        </div>
-        <div class="skill-card-footer">
-          ${renderStarsHtml(sc.spell, 'md')}
-          <span style="font-size:0.88rem; font-weight:700; color:var(--primary);">${sc.spell ? '再練存星星 →' : '開始練習 →'}</span>
-        </div>
-      </button>
-
-      <button class="skill-launch-card" data-start-skill="speak">
-        <div>
-          <span class="skill-step-num">STEP 03｜說（AI 盲聽防吼評分・${lvlLabel}）</span>
-          <h3>開口跟讀測驗（Speak &amp; Score）</h3>
-          <p>${
-            (kid.level || 'lv1') === 'lv1'
-              ? '從單一單字、2–3 字短詞組到 4–5 字超簡單句循序開口，AI 盲聽音素誠實打分。'
-              : '唸出重點詞對與生活實用短句，AI 盲聽音素細節並給出具體嘴型建議。'
-          }</p>
-        </div>
-        <div class="skill-card-footer">
-          ${renderStarsHtml(sc.speak, 'md')}
-          <span style="font-size:0.88rem; font-weight:700; color:var(--primary);">${sc.speak ? '再練存星星 →' : '開始練習 →'}</span>
-        </div>
-      </button>
-
-      <button class="skill-launch-card" data-start-skill="read">
-        <div>
-          <span class="skill-step-num">STEP 04｜讀與聽（5 大主題・${lvlLabel}）</span>
-          <h3>分級故事與小百科（Reading &amp; Facts）</h3>
-          <p>${
-            (kid.level || 'lv1') === 'lv1'
-              ? '預設從每句 4–6 個字的超簡單入門小故事開始，也能用 AI 無限生成入門新故事！'
-              : '閱讀本單元 5 大主題故事與真實知識短文，並可無限生成新篇章。'
-          }</p>
-        </div>
-        <div class="skill-card-footer">
-          ${renderStarsHtml(sc.read, 'md')}
-          <span style="font-size:0.88rem; font-weight:700; color:var(--primary);">${sc.read ? '再讀一篇 →' : '開始閱讀 →'}</span>
-        </div>
-      </button>
+      ${aiBatches
+        .map(
+          (b) => `<button class="batch-tab ${activePack.batchId === b.id ? 'active' : ''}" data-pick-batch="${b.id}">
+            ✨ AI 新詞組 #${b.index}
+          </button>`
+        )
+        .join('')}
     </div>
   `;
 
-  bindKidControlStrip(mainView, kid, () => renderUnitHub());
+  // 4. Enlarged 12-Word Tactile Wall
+  const wordCardsHtml = activePack.words
+    .map((wItem, idx) => {
+      const wKey = wItem.word.toLowerCase();
+      const isHeard = !!kid.heardWords?.[wKey];
+      const isTricky = (kid.trickyWords?.[wKey] || 0) > 0;
+      const isWarmupActive = isWarmupPlaying && warmupHighlightIdx === idx;
+      return `
+        <button class="word-wall-card ${isWarmupActive ? 'warmup-active' : ''} ${isTricky ? 'is-tricky' : ''}" data-wall-word="${wItem.word}">
+          <div class="word-wall-top">
+            <span class="word-wall-num">${String(idx + 1).padStart(2, '0')}</span>
+            <span class="word-wall-badges">
+              ${isTricky ? `<span class="ww-badge tricky">★ 多聽一次</span>` : ''}
+              ${isHeard ? `<span class="ww-badge heard" title="已聽過發音">✓</span>` : `<span class="ww-speaker">🔊</span>`}
+            </span>
+          </div>
+          <div class="word-wall-en">${renderColoredWordHtml(wItem)}</div>
+          <div class="word-wall-zh">${wItem.zh}</div>
+        </button>
+      `;
+    })
+    .join('');
 
-  mainView.querySelectorAll('[data-xray-pill]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      showWordXray(btn.dataset.xrayPill);
+  mainView.innerHTML = `
+    <div class="unit-hero-card">
+      <div class="unit-hero-top">
+        <div style="flex:1; min-width:260px;">
+          <span class="unit-code ${unit.priority ? 'priority' : ''}">${unit.code}・${unit.stage}</span>
+          <h1>${unit.title}</h1>
+          <div class="unit-kid-intro">${unit.kidIntro || unit.subtitle}</div>
+        </div>
+        <div class="unit-score-badge-box">
+          <div style="font-size:0.78rem; color:var(--ink-secondary); font-weight:700;">目前 ${lvlObj.short} 得分</div>
+          <div style="font-size:1.95rem; font-weight:800; color:var(--star-gold); line-height:1.1;">
+            ${levelTotal} <span style="font-size:0.95rem; color:var(--ink-muted);">/ 15 ★</span>
+          </div>
+          <div style="margin-top:6px;">${renderVoicePickerHtml(kid)}</div>
+        </div>
+      </div>
+
+      <div class="unit-lvl-section">
+        <div class="section-mini-title">STEP A｜先選擇本課挑戰難度（三個階梯各有全新 12 個單字與獨立星星！）</div>
+        <div class="unit-lvl-grid">${levelCardsHtml}</div>
+      </div>
+    </div>
+
+    <section class="coach-section card">
+      <div class="coach-section-head">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span class="step-eyebrow-pill">STEP B｜發音動作小撇步</span>
+          <strong style="font-size:1.05rem;">先照著試試嘴巴跟舌頭怎麼擺！</strong>
+        </div>
+        ${
+          Array.isArray(unit.compareWords) && unit.compareWords.length >= 2
+            ? `<button class="btn btn-soft btn-sm" id="btn-play-compare">
+                 🔊 連續聽差別（${unit.compareWords.slice(0, 3).join(' ↔ ')}）
+               </button>`
+            : ''
+        }
+      </div>
+      <div class="kid-coach-grid">${kidTipsHtml}</div>
+    </section>
+
+    <section class="word-wall-section card">
+      <div class="word-wall-header">
+        <div>
+          <span class="step-eyebrow-pill">STEP C｜${lvlObj.short}・本批 12 個目標單字（點字卡秒聽發音＆看拆解）</span>
+          <h2 style="margin:4px 0 0; font-size:1.16rem;">先把這 12 個字點開聽熟，或按 AI 換新一批 12 個單字！</h2>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button class="btn ${isWarmupPlaying ? 'btn-primary' : 'btn-secondary'} btn-sm" id="btn-warmup-12">
+            ${
+              isWarmupPlaying
+                ? `⏹ 停止帶唸（${warmupHighlightIdx + 1}/${activePack.words.length}）`
+                : '▶ 帶我唸一輪（12 字暖身）'
+            }
+          </button>
+          <button class="btn btn-ai-accent btn-sm" id="btn-ai-batch-12" ${isGeneratingUnitBatch ? 'disabled' : ''}>
+            ${
+              isGeneratingUnitBatch
+                ? unitBatchStatusText || '✨ AI 正在挑選 12 個新單字...'
+                : `✨ AI 換一批 12 新單字（${lvlObj.short}）`
+            }
+          </button>
+        </div>
+      </div>
+
+      ${batchTabsHtml}
+
+      <div class="word-wall-grid">${wordCardsHtml}</div>
+    </section>
+
+    <section class="unit-steps-section">
+      <div class="unit-steps-heading">
+        <div>
+          <span class="step-eyebrow-pill">STEP D｜帶著「${activePack.batchLabel}」開始三步闖關</span>
+          <h2 style="margin:4px 0 0; font-size:1.16rem;">準備好了嗎？依序完成拼讀、拼寫與開口挑戰！</h2>
+        </div>
+      </div>
+
+      <div class="skills-grid-three">
+        <button class="skill-launch-card" data-start-skill="sound">
+          <div>
+            <div class="skill-card-top">
+              <span class="skill-icon-badge">🎧</span>
+              <span class="skill-step-num">STEP 01｜聽與拼讀</span>
+            </div>
+            <h3>發音積木與聽力辨音</h3>
+            <p>把「${activePack.batchLabel}」拆成彩色音素積木拼起來，並用耳朵分辨易混音。</p>
+          </div>
+          <div class="skill-card-footer">
+            ${renderStarsHtml(sc.sound, 'md')}
+            <span class="skill-go-label">${sc.sound ? '再練存星星 →' : '開始闖關 →'}</span>
+          </div>
+        </button>
+
+        <button class="skill-launch-card" data-start-skill="spell">
+          <div>
+            <div class="skill-card-top">
+              <span class="skill-icon-badge">⌨️</span>
+              <span class="skill-step-num">STEP 02｜聽音拼字</span>
+            </div>
+            <h3>防破梗鍵盤單字拼寫</h3>
+            <p>聽極速真人發音與 ${lvlObj.short} 例句，親手把這批單字正確拼出來。</p>
+          </div>
+          <div class="skill-card-footer">
+            ${renderStarsHtml(sc.spell, 'md')}
+            <span class="skill-go-label">${sc.spell ? '再練存星星 →' : '開始闖關 →'}</span>
+          </div>
+        </button>
+
+        <button class="skill-launch-card" data-start-skill="speak">
+          <div>
+            <div class="skill-card-top">
+              <span class="skill-icon-badge">🎙️</span>
+              <span class="skill-step-num">STEP 03｜開口挑戰</span>
+            </div>
+            <h3>AI 盲聽防吼口說評分</h3>
+            <p>自然清楚唸出單字與實用短句，AI 盲聽母音與尾音細節，誠實挑戰 5 顆星！</p>
+          </div>
+          <div class="skill-card-footer">
+            ${renderStarsHtml(sc.speak, 'md')}
+            <span class="skill-go-label">${sc.speak ? '再練存星星 →' : '開始闖關 →'}</span>
+          </div>
+        </button>
+      </div>
+
+      <div class="parent-tip-strip" style="margin-top:8px;"><strong>家長陪練小點子</strong><span>${unit.parentTip}</span></div>
+    </section>
+  `;
+
+  bindVoicePicker(mainView, kid, () => renderUnitHub());
+
+  // Bind Level Switcher
+  mainView.querySelectorAll('[data-unit-lvl]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextLvl = btn.dataset.unitLvl;
+      if (nextLvl === level) return;
+      stopWarmupLoop();
+      stopSpeaking();
+      setUnitActiveLevel(state, kid.id, unit.id, nextLvl);
+      playSfx('tap');
+      const nextObj = DIFFICULTY_LEVELS.find((l) => l.id === nextLvl);
+      showToast(`已切換至 ${nextObj?.label}：12 個單字與三步測驗已同步更新！`);
+      renderUnitHub();
     });
   });
 
+  // Bind Compare Pair Demo Button
+  mainView.querySelector('#btn-play-compare')?.addEventListener('click', async () => {
+    stopWarmupLoop();
+    stopSpeaking();
+    const myRun = ++warmupRunId;
+    for (const cw of unit.compareWords.slice(0, 4)) {
+      if (myRun !== warmupRunId || currentView !== 'unit') break;
+      await speakText(cw, { state, voice, rate: 0.92 });
+      await new Promise((r) => setTimeout(r, 480));
+    }
+  });
+
+  // Bind Kid Tip Demo Words
+  mainView.querySelectorAll('[data-demo-word]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stopWarmupLoop();
+      speakText(btn.dataset.demoWord, { state, voice, rate: 0.9 });
+    });
+  });
+
+  // Bind Batch Tabs
+  mainView.querySelectorAll('[data-pick-batch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stopWarmupLoop();
+      stopSpeaking();
+      setActiveBatchId(state, kid.id, unit.id, level, btn.dataset.pickBatch);
+      playSfx('tap');
+      renderUnitHub();
+    });
+  });
+
+  // Bind 12-Word Follow-Along Warmup Player
+  mainView.querySelector('#btn-warmup-12')?.addEventListener('click', async () => {
+    if (isWarmupPlaying) {
+      stopWarmupLoop();
+      stopSpeaking();
+      renderUnitHub();
+      return;
+    }
+    hideWordXray();
+    stopSpeaking();
+    const myRun = ++warmupRunId;
+    isWarmupPlaying = true;
+    for (let i = 0; i < activePack.words.length; i++) {
+      if (myRun !== warmupRunId || currentView !== 'unit') break;
+      warmupHighlightIdx = i;
+      const wObj = activePack.words[i];
+      markWordHeard(state, kid.id, wObj.word);
+      renderUnitHub();
+      await speakText(wObj.word, { state, voice, rate: 0.92 });
+      if (myRun !== warmupRunId || currentView !== 'unit') break;
+      // Leave 1.2s pause so the child can repeat aloud!
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+    if (myRun === warmupRunId) {
+      stopWarmupLoop();
+      if (currentView === 'unit') {
+        playSfx('ok');
+        showToast('太棒了！已完成 12 個單字跟讀暖身，去下面闖關吧！');
+        renderUnitHub();
+      }
+    }
+  });
+
+  // Bind Header AI 12-Word Batch Generator
+  mainView.querySelector('#btn-ai-batch-12')?.addEventListener('click', async () => {
+    if (isGeneratingUnitBatch) return;
+    if (!state.openrouter.apiKey) {
+      openQuickUnlockFlow();
+      return;
+    }
+    stopWarmupLoop();
+    stopSpeaking();
+    isGeneratingUnitBatch = true;
+    unitBatchStatusText = `✨ 正在挑選 ${lvlObj.short} 全新 12 單字...`;
+    renderUnitHub();
+
+    try {
+      const builtIn36 = getAllUnitBuiltInWords(unit);
+      const excludeWords = getAllSeenWordsForUnit(kid, unit, builtIn36);
+      const generated = await generateUnitWordBatch({
+        state,
+        unit,
+        level,
+        excludeWords
+      });
+
+      unitBatchStatusText = '🔊 正在預錄 12 個新單字真人語音...';
+      renderUnitHub();
+
+      const textsToBake = [];
+      generated.words.forEach((w) => {
+        textsToBake.push(w.word);
+        if (w.example) textsToBake.push(w.example);
+      });
+      (generated.speakItems || []).forEach((s) => {
+        if (s.text) textsToBake.push(s.text);
+      });
+      await prebakeAudioBatch(textsToBake, { state, voice, timeoutMs: 8500 });
+
+      const savedBatch = saveUnitAiBatch(state, kid.id, unit.id, level, generated);
+      refreshWordMap();
+      isGeneratingUnitBatch = false;
+      unitBatchStatusText = '';
+      playSfx('ok');
+      showToast(`已生成「AI 新詞組 #${savedBatch.index}」（共 ${savedBatch.words.length} 個新單字），可直接點聽或闖關！`);
+      renderUnitHub();
+    } catch (err) {
+      isGeneratingUnitBatch = false;
+      unitBatchStatusText = '';
+      showToast(err.message || 'AI 生成失敗，請再試一次');
+      renderUnitHub();
+    }
+  });
+
+  // Bind 12 Word Wall Cards
+  mainView.querySelectorAll('[data-wall-word]').forEach((cardBtn) => {
+    cardBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stopWarmupLoop();
+      const w = cardBtn.dataset.wallWord;
+      showWordXray(w, level);
+      // Re-render card checkmark subtly without closing X-Ray modal
+      cardBtn.querySelector('.ww-speaker')?.replaceWith(
+        Object.assign(document.createElement('span'), {
+          className: 'ww-badge heard',
+          textContent: '✓'
+        })
+      );
+    });
+  });
+
+  // Bind 3 Step Launch Cards
   mainView.querySelectorAll('[data-start-skill]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      stopWarmupLoop();
       currentView = btn.dataset.startSkill;
       playSfx('tap');
       renderApp();
@@ -642,7 +1088,10 @@ function openSettingsFlow() {
         activeKidId: currentKidId,
         modalBackdrop,
         modalDialog,
-        onStateUpdated: () => renderApp(),
+        onStateUpdated: () => {
+          refreshWordMap();
+          renderApp();
+        },
         onToast: showToast
       });
     }
@@ -650,6 +1099,7 @@ function openSettingsFlow() {
 }
 
 function renderApp() {
+  stopWarmupLoop();
   stopSpeaking();
   hideWordXray();
   updateTopBar();
@@ -663,6 +1113,8 @@ function renderApp() {
   const kid = state.kids[currentKidId];
   state.activeVoice = kid.voice || 'coral';
   const unit = getUnitById(activeUnitId || kid.currentUnitId);
+  const unitLvl = getUnitActiveLevel(kid, unit.id);
+  const activePack = resolveUnitActivePack(kid, unit, unitLvl);
 
   if (currentView === 'home') {
     renderHome();
@@ -673,49 +1125,50 @@ function renderApp() {
       state,
       kid,
       unit,
+      level: unitLvl,
+      activePack,
       renderStarsHtml,
       onFinishUnitSkill: updateTopBar,
       onNextSkill: (next) => {
         currentView = next;
         renderApp();
-      },
-      onToast: showToast
+      }
     });
   } else if (currentView === 'spell') {
     renderWordSpelling(mainView, {
       state,
       kid,
       unit,
+      level: unitLvl,
+      activePack,
       renderStarsHtml,
       onFinishUnitSkill: updateTopBar,
       onNextSkill: (next) => {
         currentView = next;
         renderApp();
-      },
-      onToast: showToast
+      }
     });
   } else if (currentView === 'speak') {
     renderSpeakScore(mainView, {
       state,
       kid,
       unit,
+      level: unitLvl,
+      activePack,
       renderStarsHtml,
-      onWordTap: showWordXray,
+      onWordTap: (w) => showWordXray(w, unitLvl),
       onFinishUnitSkill: updateTopBar,
       onNextSkill: (next) => {
         currentView = next;
         renderApp();
       },
-      onToast: showToast
-    });
-  } else if (currentView === 'read') {
-    renderDailyReading(mainView, {
-      state,
-      kid,
-      unit,
-      renderStarsHtml,
-      onWordTap: showWordXray,
-      onFinishReading: updateTopBar,
+      onUpgradeLevel: (nextLvl) => {
+        setUnitActiveLevel(state, kid.id, unit.id, nextLvl);
+        currentView = 'unit';
+        const lvObj = DIFFICULTY_LEVELS.find((l) => l.id === nextLvl);
+        showToast(`🎉 已為你解鎖切換到 ${lvObj?.label}！來看看全新的 12 個單字吧！`);
+        renderApp();
+      },
       onToast: showToast
     });
   } else if (currentView === 'libraryRead') {
@@ -724,11 +1177,18 @@ function renderApp() {
     renderDailyReading(mainView, {
       state,
       kid,
-      unit: getUnitById(reading.unitId),
       initialReading: reading,
+      initialLevel: reading?.level || kid.readingLevel || 'lv1',
+      initialGenre: reading?.genreId || libraryGenreFilter,
+      unitFilter: libraryUnitFilter,
       renderStarsHtml,
-      onWordTap: showWordXray,
+      onWordTap: (w) => showWordXray(w, reading?.level || 'lv1'),
       onFinishReading: updateTopBar,
+      onBackToShelf: () => {
+        homeTab = 'library';
+        currentView = 'home';
+        renderApp();
+      },
       onToast: showToast
     });
   }
@@ -737,7 +1197,7 @@ function renderApp() {
 // Global Navigation Listeners
 document.getElementById('btn-back').addEventListener('click', () => {
   playSfx('tap');
-  if (['sound', 'spell', 'speak', 'read'].includes(currentView)) {
+  if (['sound', 'spell', 'speak'].includes(currentView)) {
     currentView = 'unit';
   } else if (currentView === 'libraryRead') {
     homeTab = 'library';
@@ -782,10 +1242,11 @@ if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
-// Initial render + async triple-store recovery (recovers API key & Star Vault if Safari wiped localStorage!)
+// Initial render + async triple-store recovery
 renderApp();
 hydratePersistentState(state).then((recovered) => {
   if (recovered) {
+    refreshWordMap();
     renderApp();
   }
 });

@@ -14,7 +14,7 @@ import {
   getAudioCacheCount,
   getKidMapStars,
   getKidVaultStats,
-  getUnitScores,
+  getUnitAllLevelsSummary,
   importVaultCode,
   redeemStarWish,
   resetAllProgress,
@@ -443,16 +443,16 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
         .slice(0, 8);
 
       const rowsHtml = UNITS.map((u) => {
-        const sc = getUnitScores(kid, u.id);
-        const fmt = (n) => (n > 0 ? `${n} ★` : '—');
+        const sum = getUnitAllLevelsSummary(kid, u.id);
+        const fmtLvl = (l) => (l.total > 0 ? `${l.total} / 15 ★` : '—');
         return `<tr>
           <td><strong>${u.code}</strong> ${u.title}</td>
-          <td>${fmt(sc.sound)}</td>
-          <td>${fmt(sc.spell)}</td>
-          <td>${fmt(sc.speak)}</td>
-          <td>${fmt(sc.read)}</td>
+          <td>${fmtLvl(sum.lv1)}</td>
+          <td>${fmtLvl(sum.lv2)}</td>
+          <td>${fmtLvl(sum.lv3)}</td>
         </tr>`;
       }).join('');
+      const readDoneCount = Object.keys(kid.readingScores || {}).length;
 
       body = `
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
@@ -461,7 +461,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
             <button class="seg-tab ${viewKidId === 'kadrian' ? 'active' : ''}" data-vk="kadrian">Kadrian</button>
           </div>
           <div style="font-size:0.88rem; color:var(--ink-secondary); font-weight:600;">
-            時光金庫總累積：<strong style="color:var(--star-gold);">${vStats.lifetime} ★</strong>｜本輪課程：<strong>${getKidMapStars(kid)} ★</strong>｜累積練習：<strong>${(kid.practiceDays || []).length} 天</strong>
+            時光金庫總累積：<strong style="color:var(--star-gold);">${vStats.lifetime} ★</strong>｜本輪星數：<strong>${getKidMapStars(kid)} ★</strong>｜完成閱讀：<strong>${readDoneCount} 篇</strong>｜練習天數：<strong>${(kid.practiceDays || []).length} 天</strong>
           </div>
         </div>
 
@@ -478,11 +478,10 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
           <table class="score-table">
             <thead>
               <tr>
-                <th>單元</th>
-                <th>發音辨音</th>
-                <th>單字拼寫</th>
-                <th>開口跟讀</th>
-                <th>閱讀聽力</th>
+                <th>自然發音單元</th>
+                <th>Lv.1 入門</th>
+                <th>Lv.2 進階</th>
+                <th>Lv.3 挑戰</th>
               </tr>
             </thead>
             <tbody>${rowsHtml}</tbody>
@@ -499,7 +498,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
               : '🔐 尚未解鎖金鑰：輸入家庭 4 位數密碼或貼上金鑰後將自動永久鎖定'
           }</strong>
           <div style="margin-top:4px; color:var(--ink-secondary);">
-            內建單字、例句與 54 篇故事均已預載三款極速真人語音（0.05 秒發音、不耗額度）；OpenRouter 僅用於「AI 真實口說盲聽評分」與「AI 生成全新題目／故事」。
+            內建 432 個三階單字、例句與 60 篇分級故事均已預載三款極速真人語音（0.05 秒發音、不耗額度）；OpenRouter 僅用於「AI 真實口說盲聽評分」與「AI 無限生成新 12 詞組／新故事」。
           </div>
         </div>
 

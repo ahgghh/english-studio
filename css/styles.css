@@ -8,21 +8,25 @@
   --font-zh: 'Noto Sans TC', 'PingFang TC', -apple-system, sans-serif;
   --font-body: var(--font-en), var(--font-zh);
 
-  /* Neutral Warm Stone Paper Palette */
-  --bg-page: #F6F5F1;
+  /* Youth Studio Palette: Warm Tactile Paper + Expressive Duo-Tone Accents */
+  --bg-page: #F4F3EE;
+  --bg-page-glow: radial-gradient(circle at 8% 0%, rgba(45, 90, 76, 0.07), transparent 42%),
+                  radial-gradient(circle at 92% 4%, rgba(57, 70, 112, 0.07), transparent 42%);
   --bg-surface: #FFFFFF;
-  --bg-subtle: #EFEDE7;
-  --bg-hover: #E7E4DC;
-  --bg-header: rgba(246, 245, 241, 0.90);
+  --bg-subtle: #ECEAE2;
+  --bg-hover: #E3E0D6;
+  --bg-header: rgba(244, 243, 238, 0.90);
 
-  --primary: #2D5A4C;
-  --primary-hover: #23483C;
-  --primary-soft: #E8F1EE;
-  --primary-border: #C4DAD3;
+  --primary: #265C4B;
+  --primary-hover: #1D483B;
+  --primary-soft: #E4F2ED;
+  --primary-border: #B6D8CC;
+  --accent-pop: #3B6E8C;
+  --hero-grad: linear-gradient(135deg, #E8F4EF 0%, #FBF6EC 100%);
 
-  --star-gold: #C78A27;
-  --star-empty: #D8D5CD;
-  --star-soft: #FBF4E6;
+  --star-gold: #CA8A1E;
+  --star-empty: #D6D2C8;
+  --star-soft: #FCF4E3;
 
   --success: #2E6F56;
   --success-soft: #E9F4EF;
@@ -65,28 +69,36 @@
   --ph-m-fg: #225B47;
 }
 
-/* Sean: Muted Forest Sage & Warm Stone */
+/* Sean: Forest Sage × Warm Amber Youth Studio */
 body[data-theme="sean"] {
-  --bg-page: #F6F6F2;
-  --bg-header: rgba(246, 246, 242, 0.92);
-  --primary: #2D5A4C;
-  --primary-hover: #22463B;
-  --primary-soft: #E8F1EE;
-  --primary-border: #C3D9D1;
+  --bg-page: #F3F5F1;
+  --bg-page-glow: radial-gradient(circle at 0% 0%, rgba(38, 92, 75, 0.09), transparent 44%),
+                  radial-gradient(circle at 100% 0%, rgba(214, 125, 36, 0.08), transparent 40%);
+  --bg-header: rgba(243, 245, 241, 0.91);
+  --primary: #255E4C;
+  --primary-hover: #1C493B;
+  --primary-soft: #E3F1EC;
+  --primary-border: #B5D6CA;
+  --accent-pop: #2F7460;
+  --hero-grad: linear-gradient(135deg, #E4F2EC 0%, #FAF3E5 100%);
 }
 
-/* Kadrian: Deep Slate Indigo & Cool Mist Paper */
+/* Kadrian: Starlight Indigo × Berry Coral Youth Studio */
 body[data-theme="kadrian"] {
-  --bg-page: #F4F5F8;
-  --bg-subtle: #EAECEF;
-  --bg-hover: #E1E4EA;
-  --bg-header: rgba(244, 245, 248, 0.92);
-  --border: #DFDFE7;
-  --border-strong: #CACBD6;
-  --primary: #394670;
-  --primary-hover: #2C375A;
-  --primary-soft: #E9ECF5;
-  --primary-border: #C5CDE2;
+  --bg-page: #F2F4F9;
+  --bg-page-glow: radial-gradient(circle at 0% 0%, rgba(54, 71, 120, 0.10), transparent 44%),
+                  radial-gradient(circle at 100% 0%, rgba(200, 90, 114, 0.08), transparent 40%);
+  --bg-subtle: #E7EAF2;
+  --bg-hover: #DDE1EC;
+  --bg-header: rgba(242, 244, 249, 0.91);
+  --border: #DCDFEA;
+  --border-strong: #C5CADB;
+  --primary: #364778;
+  --primary-hover: #293760;
+  --primary-soft: #E7ECFA;
+  --primary-border: #BCC7E6;
+  --accent-pop: #584B8A;
+  --hero-grad: linear-gradient(135deg, #E8ECFA 0%, #FAF0F4 100%);
 }
 
 * {
@@ -101,6 +113,8 @@ html, body {
   font-family: var(--font-body);
   color: var(--ink);
   background-color: var(--bg-page);
+  background-image: var(--bg-page-glow);
+  background-attachment: fixed;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
@@ -1967,4 +1981,779 @@ body.hide-coplay .parent-tip-strip {
   18% { opacity: 1; transform: translate(-50%, 0); }
   80% { opacity: 1; transform: translate(-50%, -4px); }
   100% { opacity: 0; transform: translate(-50%, -12px); }
+}
+
+/* =========================================================
+   V4 Youth Studio Design Upgrade:
+   - Expressive Hero Banners, Tactile Bottom-Lip Cards,
+   - Enlarged 12-Word Wall, Color Phonics Segments & 2-Pillar Layout
+   ========================================================= */
+
+.main-view {
+  max-width: 1060px;
+  padding: 24px 22px max(52px, env(safe-area-inset-bottom));
+}
+
+.studio-kicker {
+  display: inline-block;
+  font-family: var(--font-en);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--primary);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--primary-border);
+  padding: 3px 10px;
+  border-radius: 999px;
+  margin-bottom: 8px;
+}
+
+/* Tactile Pressable Feel on Core Interactive Cards */
+.profile-select-card {
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 4px 0 var(--border-strong), var(--shadow-sm);
+}
+
+.profile-select-card.sean-card {
+  background: linear-gradient(155deg, #FFFFFF 55%, #ECF5F1 100%);
+  border-color: #BDD8CE;
+  box-shadow: 0 4px 0 #AFCBC0, var(--shadow-sm);
+}
+
+.profile-select-card.kadrian-card {
+  background: linear-gradient(155deg, #FFFFFF 55%, #EEF1FA 100%);
+  border-color: #C4CCE4;
+  box-shadow: 0 4px 0 #B3BDD9, var(--shadow-sm);
+}
+
+.profile-select-card:active {
+  transform: translateY(2px);
+}
+
+.btn-primary {
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.18);
+}
+
+.btn-secondary {
+  box-shadow: 0 2px 0 var(--border-strong);
+}
+
+.btn-ai-accent {
+  background: linear-gradient(135deg, var(--primary) 0%, var(--accent-pop) 100%);
+  color: #FFFFFF;
+  font-weight: 700;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.18);
+}
+
+.btn-ai-accent:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+/* Home Hero Banner & Voice Picker */
+.home-hero-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 22px 26px;
+  border-radius: var(--radius-lg);
+  background: var(--hero-grad);
+  border: 1.5px solid var(--primary-border);
+  box-shadow: 0 3px 0 var(--primary-border), var(--shadow-xs);
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+
+.home-hero-banner h1 {
+  margin: 0 0 4px;
+  font-size: 1.72rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.home-hero-banner p {
+  margin: 0;
+  font-size: 0.94rem;
+  color: var(--ink-secondary);
+  max-width: 540px;
+}
+
+.voice-picker-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Two Distinct Pillar Switcher Cards */
+.pillar-switcher {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.pillar-tab {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 3px 0 var(--border);
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.pillar-tab:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.pillar-tab.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  box-shadow: 0 3px 0 var(--primary-hover);
+  color: #FFFFFF;
+}
+
+.pillar-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  background: var(--primary-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.4rem;
+  flex-shrink: 0;
+}
+
+.pillar-tab.active .pillar-icon {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.pillar-tab strong {
+  display: block;
+  font-size: 1.06rem;
+  font-weight: 800;
+}
+
+.pillar-tab small {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+.pillar-tab.active small {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+/* Upgraded Unit Map Cards with Lv.1 / Lv.2 / Lv.3 Badges */
+.unit-card {
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 3px 0 var(--border), var(--shadow-xs);
+}
+
+.unit-card:active {
+  transform: translateY(2px);
+}
+
+.unit-star-total {
+  font-family: var(--font-en);
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--ink-muted);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--bg-page);
+}
+
+.unit-star-total.lit {
+  background: var(--star-soft);
+  color: #8A5D10;
+  border: 1px solid #E7CE9B;
+}
+
+.unit-tier-badges {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.tier-mini-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.tier-mini-pill.current-tier {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.tier-mini-pill.has-score strong {
+  color: var(--star-gold);
+}
+
+.tier-mini-pill.cleared {
+  background: var(--star-soft);
+  border-color: #E5CA93;
+  color: #6E4A0C;
+}
+
+/* =========================================================
+   Unit Studio Hub: Hero, Level Ladder, Kid Coach & 12-Word Wall
+   ========================================================= */
+
+.unit-hero-card {
+  padding: 18px 22px;
+  border-radius: var(--radius-lg);
+  background: var(--hero-grad);
+  border: 1.5px solid var(--primary-border);
+  box-shadow: 0 3px 0 var(--primary-border), var(--shadow-xs);
+  margin-bottom: 14px;
+}
+
+.unit-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.unit-hero-card h1 {
+  margin: 6px 0 4px;
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.unit-kid-intro {
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  max-width: 560px;
+}
+
+.unit-score-badge-box {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--border);
+  text-align: right;
+}
+
+.unit-lvl-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.section-mini-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--primary);
+  margin-bottom: 10px;
+}
+
+.unit-lvl-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.unit-lvl-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 2px 0 var(--border);
+  text-align: left;
+  transition: all 0.14s ease;
+}
+
+.unit-lvl-card:hover {
+  border-color: var(--primary);
+}
+
+.unit-lvl-card.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  box-shadow: 0 3px 0 var(--primary-hover);
+  color: #FFFFFF;
+}
+
+.unit-lvl-card strong {
+  font-size: 0.98rem;
+  font-weight: 800;
+}
+
+.unit-lvl-card small {
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+}
+
+.unit-lvl-card.active small {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.unit-lvl-stars {
+  font-family: var(--font-en);
+  font-size: 0.8rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-page);
+  color: var(--ink-muted);
+}
+
+.unit-lvl-stars.lit {
+  background: var(--star-soft);
+  color: #82560D;
+}
+
+.unit-lvl-card.active .unit-lvl-stars {
+  background: rgba(255, 255, 255, 0.22);
+  color: #FFE7A3;
+}
+
+.step-eyebrow-pill {
+  display: inline-block;
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid var(--primary-border);
+}
+
+/* Kid Self-Coaching Cards */
+.coach-section {
+  padding: 16px 20px;
+  margin-bottom: 14px;
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 3px 0 var(--border);
+}
+
+.coach-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.kid-coach-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.kid-coach-card {
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: var(--bg-page);
+  border: 1.5px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+
+.kid-coach-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.kid-coach-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  flex-shrink: 0;
+}
+
+.kid-coach-head strong {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.kid-coach-card p {
+  margin: 0;
+  font-size: 0.93rem;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.kid-coach-demos {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.demo-sound-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--primary-border);
+  color: var(--primary);
+  font-family: var(--font-en);
+  font-size: 0.84rem;
+  font-weight: 700;
+  box-shadow: 0 1px 0 var(--primary-border);
+  transition: transform 0.1s ease, background 0.12s ease;
+}
+
+.demo-sound-chip:hover {
+  background: var(--primary-soft);
+}
+
+.demo-sound-chip:active {
+  transform: translateY(1px);
+}
+
+/* Enlarged 12-Word Tactile Wall & Batch Tabs */
+.word-wall-section {
+  padding: 22px 24px;
+  margin-bottom: 20px;
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 3px 0 var(--border);
+}
+
+.word-wall-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.batch-tabs-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.batch-tab {
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--bg-page);
+  border: 1.5px solid var(--border-strong);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  transition: all 0.14s ease;
+}
+
+.batch-tab:hover {
+  border-color: var(--primary);
+}
+
+.batch-tab.active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.word-wall-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.word-wall-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 118px;
+  padding: 12px 12px 14px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 3px 0 var(--border);
+  text-align: center;
+  transition: transform 0.12s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.word-wall-card:hover {
+  border-color: var(--primary);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 0 var(--primary-border), var(--shadow-xs);
+}
+
+.word-wall-card:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--border);
+}
+
+.word-wall-card.warmup-active {
+  border-color: var(--star-gold);
+  background: #FFFDF6;
+  transform: scale(1.04);
+  box-shadow: 0 0 0 4px rgba(202, 138, 30, 0.24), var(--shadow-sm);
+}
+
+.word-wall-card.is-tricky {
+  border-color: var(--warn-border);
+  background: #FFFDFB;
+}
+
+.word-wall-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.72rem;
+}
+
+.word-wall-num {
+  font-family: var(--font-en);
+  font-weight: 800;
+  color: var(--ink-muted);
+}
+
+.word-wall-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ww-speaker {
+  font-size: 0.78rem;
+  opacity: 0.65;
+}
+
+.ww-badge.heard {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--success-soft);
+  color: var(--success);
+  font-weight: 800;
+  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ww-badge.tricky {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 800;
+  font-size: 0.68rem;
+}
+
+.word-wall-en {
+  font-family: var(--font-en);
+  font-size: 1.58rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.word-wall-zh {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+/* Color-Coded Phonics Segments inside 12-Word Wall */
+.wc-seg {
+  display: inline;
+}
+.wc-va {
+  color: #AE2F28;
+  background: #FCE6E4;
+  padding: 0 3px;
+  border-radius: 5px;
+}
+.wc-ve {
+  color: #1D5592;
+  background: #E2EEFC;
+  padding: 0 3px;
+  border-radius: 5px;
+}
+.wc-v {
+  color: #8A570C;
+  background: #FBF0D3;
+  padding: 0 3px;
+  border-radius: 5px;
+}
+.wc-d {
+  color: #573391;
+  background: #EFE7FC;
+  padding: 0 3px;
+  border-radius: 5px;
+}
+.wc-m {
+  color: #196650;
+  background: #DDF3EA;
+  padding: 0 3px;
+  border-radius: 5px;
+}
+
+/* 3-Step Unit Launch Section */
+.unit-steps-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skills-grid-three {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+.skill-launch-card {
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 3px 0 var(--border), var(--shadow-xs);
+}
+
+.skill-launch-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 0 var(--primary-border), var(--shadow-sm);
+}
+
+.skill-card-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 6px;
+}
+
+.skill-icon-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.15rem;
+}
+
+.skill-go-label {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+/* Standalone Reading Studio Shelf & Level Tags */
+.reading-shelf-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 22px;
+  margin-bottom: 18px;
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 3px 0 var(--border);
+}
+
+.reading-studio-header {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 22px;
+  border-radius: var(--radius-lg);
+  background: var(--hero-grad);
+  border: 1.5px solid var(--primary-border);
+  box-shadow: 0 3px 0 var(--primary-border);
+}
+
+.reading-sub-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.library-card {
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 3px 0 var(--border);
+}
+
+.library-card:hover {
+  transform: translateY(-2px);
+}
+
+.level-pill-lv1 {
+  background: #E4F5EC;
+  color: #1F6A47;
+}
+
+.level-pill-lv2 {
+  background: #E4EFFB;
+  color: #21578F;
+}
+
+.level-pill-lv3 {
+  background: #EFE7FC;
+  color: #55328E;
+}
+
+.passage-lines.level-lv1 .passage-en {
+  font-size: 1.38rem;
+  font-weight: 700;
+}
+
+@media (max-width: 920px) {
+  .word-wall-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .skills-grid-three,
+  .unit-lvl-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .pillar-switcher {
+    grid-template-columns: 1fr;
+  }
+  .word-wall-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .word-wall-en {
+    font-size: 1.38rem;
+  }
 }

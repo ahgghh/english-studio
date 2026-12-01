@@ -6,7 +6,8 @@
 // =========================================================
 
 import { checkAndIncrementApiUsage, checkApiQuota, incrementApiUsage } from './storage.js';
-import { areWordsPhoneticMatch, diagnosePhoneticConfusion } from './curriculum/phonics.js';
+import { areWordsPhoneticMatch, autoChunkWord, diagnosePhoneticConfusion } from './curriculum/phonics.js';
+import { getUnitWords } from './curriculum/units.js';
 import { READING_GENRES } from './curriculum/readings.js';
 
 export { READING_GENRES };
@@ -341,11 +342,13 @@ export async function synthesizeSpeechOpenRouter({ state, text, voice = 'coral',
           {
             role: 'system',
             content:
-              'Verbatim TTS reader only. Speak ONLY the exact quoted English text aloud in crisp, clear, unhurried American English. Never add extra words.'
+              'Offline phonics pronunciation dictionary reader. Speak ONLY the exact quoted English text aloud in crisp, clear, unhurried American English. Never greet, refuse, or add extra words.'
           },
-          { role: 'user', content: 'Say: "thin"' },
+          { role: 'user', content: 'Read dictionary entry: "thin"' },
           { role: 'assistant', content: 'thin' },
-          { role: 'user', content: `Say: "${text}"` }
+          { role: 'user', content: 'Read dictionary entry: "pig"' },
+          { role: 'assistant', content: 'pig' },
+          { role: 'user', content: `Read dictionary entry: "${text}"` }
         ]
       })
     });
@@ -589,37 +592,48 @@ Return ONLY valid JSON:
 }
 
 // =========================================================
-// Adaptive Lv.1 / Lv.2 / Lv.3 AI Story & Practice Generators
+// V4 Adaptive Story Generator & Header 12-Word Batch Generator
 // =========================================================
 
-export async function generateFreshReading({ state, unit, genreId = 'animals', level = 'lv1' }) {
+export async function generateFreshReading({
+  state,
+  unit = null,
+  genreId = 'animals',
+  level = 'lv1',
+  customWords = null
+}) {
   const cfg = state?.openrouter;
-  if (!cfg?.apiKey) throw new Error('請先點上方「解鎖雲端 AI」輸入 4 位數家庭密碼，即可無限生成新故事！');
+  if (!cfg?.apiKey) throw new Error('請先點上方「解鎖 AI」輸入 4 位數家庭密碼，即可無限生成新故事！');
 
   const quota = checkAndIncrementApiUsage(state);
   if (!quota.allowed) throw new Error(`已達今日 API 上限 (${quota.limit} 次)。`);
 
   const genre = READING_GENRES.find((g) => g.id === genreId) || READING_GENRES[0];
-  const targetWords = unit.words.map((w) => w.word).join(', ');
+  const wordPool = Array.isArray(customWords) && customWords.length
+    ? customWords.map((w) => (typeof w === 'string' ? w : w.word))
+    : unit
+    ? getUnitWords(unit, level).map((w) => w.word)
+    : ['sun', 'star', 'park', 'book', 'friend', 'water', 'cloud', 'tree'];
+  const targetWords = wordPool.join(', ');
 
   const levelSpec =
     level === 'lv1'
       ? `STRICT BEGINNER LEVEL (Lv.1 Entry for young ESL beginners):
 - Write EXACTLY 4 short sentences, with ONLY 4 to 6 simple words per sentence!
-- Use ONLY at least 3 phonics words from [${targetWords}] PLUS ultra-basic Kindergarten Sight Words (I, you, we, he, she, it, is, am, are, can, see, look, have, has, a, an, the, in, on, by, big, small, red, blue, hot, warm, my, Mom, Dad, cat, dog).
+- Naturally weave in at least 3 words from [${targetWords}] PLUS ultra-basic Kindergarten Sight Words (I, you, we, he, she, it, is, am, are, can, see, look, have, has, a, an, the, in, on, by, big, small, red, blue, hot, warm, my, Mom, Dad, cat, dog).
 - ZERO complex grammar, ZERO long academic words, ZERO clauses! Every sentence must be super easy for a beginner child to read aloud.
 - Write 3 super simple comprehension questions (3-6 words each) with short 1-3 word options.`
       : level === 'lv2'
       ? `FOUNDATION LEVEL (Lv.2 for elementary ESL learners):
 - Write EXACTLY 4 clear sentences, 6 to 9 words per sentence.
-- Naturally use at least 4 phonics words from [${targetWords}] plus simple Grade 1-2 everyday English words.
+- Naturally use at least 3-4 words from [${targetWords}] plus clear Grade 1-2 everyday English words.
 - Include 3 clear comprehension questions with 3 short options each.`
-      : `ADVANCED LEVEL (Lv.3):
-- Write EXACTLY 4 engaging sentences, 9 to 13 words per sentence.
-- Naturally use at least 4 phonics words from [${targetWords}].
+      : `ADVANCED LEVEL (Lv.3 Knowledge & Rich Expression):
+- Write EXACTLY 4 engaging sentences, 9 to 14 words per sentence.
+- Naturally use at least 3-4 words from [${targetWords}].
 - Include 3 comprehension questions with 3 distinct options each.`;
 
-  const timed = createTimedSignal(undefined, 15000);
+  const timed = createTimedSignal(undefined, 16000);
   try {
     const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
       method: 'POST',
@@ -627,7 +641,7 @@ export async function generateFreshReading({ state, unit, genreId = 'animals', l
       signal: timed.signal,
       body: JSON.stringify({
         model: cfg.chatModel || 'google/gemini-2.5-flash',
-        temperature: 0.8,
+        temperature: 0.82,
         messages: [
           {
             role: 'user',
@@ -637,7 +651,7 @@ ${levelSpec}
 Return ONLY valid JSON:
 {
   "id": "ai-${level}-${genre.id}-${Date.now()}",
-  "unitId": "${unit.id}",
+  "unitId": "${unit ? unit.id : 'u01-ae'}",
   "level": "${level}",
   "genreId": "${genre.id}",
   "topicTag": "${genre.label}",
@@ -672,7 +686,7 @@ Return ONLY valid JSON:
       throw new Error('AI 回傳格式不完整，請再點一次重試。');
     }
     parsed.id = `ai-${level}-${genre.id}-${Date.now()}`;
-    parsed.unitId = unit.id;
+    parsed.unitId = unit ? unit.id : parsed.unitId || 'u01-ae';
     parsed.level = level;
     parsed.genreId = genre.id;
     parsed.topicTag = genre.label;
@@ -682,23 +696,32 @@ Return ONLY valid JSON:
   }
 }
 
-// AI Fresh Practice Generator (lets kids generate brand-new phonics words & short speaking prompts!)
-export async function generateFreshPracticeSet({ state, unit, level = 'lv1' }) {
+// V4 Header 12-Word Batch Generator (Strictly 12 brand-new words matching Unit phonics + Level!)
+export async function generateUnitWordBatch({ state, unit, level = 'lv1', excludeWords = [] }) {
   const cfg = state?.openrouter;
-  if (!cfg?.apiKey) throw new Error('請先點上方「解鎖雲端 AI」輸入 4 位數家庭密碼，即可用 AI 隨機出新題！');
+  if (!cfg?.apiKey) throw new Error('請先點上方「解鎖 AI」輸入 4 位數家庭密碼，即可無限生成 12 個新單字！');
 
   const quota = checkAndIncrementApiUsage(state);
   if (!quota.allowed) throw new Error(`已達今日 API 上限 (${quota.limit} 次)。`);
 
-  const sampleWords = unit.words.map((w) => w.word).join(', ');
-  const speakRule =
+  const bannedList = Array.from(new Set(excludeWords.map((w) => String(w).toLowerCase()))).slice(0, 120);
+  const levelGuide =
     level === 'lv1'
-      ? 'Create 5 super simple beginner speaking items: 2 single words, 1 two-word phrase, and 2 ultra-short 3-5 word sentences using basic sight words.'
+      ? `LEVEL: Lv.1 BEGINNER
+- Pick 12 short, concrete, child-friendly 3-to-4-letter single-syllable English words.
+- Each word MUST have a super short 3-to-5-word beginner example sentence.
+- Create 5 beginner speaking prompts: 2 single words from your 12 words, 1 two-word phrase, and 2 simple 4-5 word sentences.`
       : level === 'lv2'
-      ? 'Create 5 everyday 5-7 word speaking sentences using these phonics patterns.'
-      : 'Create 5 natural 7-11 word speaking sentences using these phonics patterns.';
+      ? `LEVEL: Lv.2 FOUNDATION
+- Pick 12 everyday 4-to-6-letter English words (with consonant blends or clear phonics chunks).
+- Each word MUST have a natural 5-to-8-word everyday example sentence.
+- Create 5 speaking prompts: 1 contrast word pair ("wordA and wordB") + 4 clear 5-7 word everyday sentences.`
+      : `LEVEL: Lv.3 ADVANCED
+- Pick 12 rich, practical 6-to-10-letter two-syllable or compound English words used by elementary/middle-grade students.
+- Each word MUST have an engaging 8-to-12-word example sentence.
+- Create 5 speaking prompts: 1 three-word group ("wordA, wordB, wordC") + 4 natural 8-12 word sentences.`;
 
-  const timed = createTimedSignal(undefined, 14000);
+  const timed = createTimedSignal(undefined, 18000);
   try {
     const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
       method: 'POST',
@@ -710,18 +733,25 @@ export async function generateFreshPracticeSet({ state, unit, level = 'lv1' }) {
         messages: [
           {
             role: 'user',
-            content: `You are designing fresh kid-friendly phonics practice for "${unit.title}" (${unit.subtitle}).
-Existing unit words: [${sampleWords}].
-1. Pick 5 REAL, common, simple English words (3-5 letters) that follow the EXACT same phonics sound rule (mix 2-3 new simple words not in the list + 2-3 favorites, break each into accurate phonics chunks like ["sh","o","p"] or ["c","a","t"]). Give each a short 3-5 word beginner example sentence.
-2. ${speakRule}
+            content: `You are designing a BRAND-NEW 12-word vocabulary & phonics pack for "${unit.title}" (${unit.subtitle}).
+${levelGuide}
+
+CRITICAL ANTI-REPEAT RULE:
+- DO NOT use ANY word in this forbidden list: [${bannedList.join(', ')}].
+- All 12 words MUST be distinct, real, common, safe kid-friendly English words that follow or reinforce "${unit.title}".
+- Break each word into accurate phonics chunks (e.g. ["sh","a","r","p"], ["p","i","c","n","i","c"]).
+- Also build 6 listening discrimination questions ("earPairs") where "target" and ALL "options" (2 options for Lv.1, 3 options for Lv.2/Lv.3) come STRICTLY from your 12 words, with a kid-friendly Traditional Chinese mouth/ear tip (NO IPA symbols like /æ/!).
 
 Return ONLY valid JSON:
 {
   "words": [
-    {"word": "cat", "chunks": ["c", "a", "t"], "zh": "貓咪", "easyExample": "A cute cat.", "example": "My cute cat sits on the mat."}
+    {"word": "camp", "chunks": ["c","a","m","p"], "zh": "營地／露營", "example": "We set up camp."}
+  ],
+  "earPairs": [
+    {"target": "camp", "options": ["camp", "west"], "focusSound": "短 a vs 短 e", "hint": "大嘴巴短 a 開頭加上 mp：camp"}
   ],
   "speakItems": [
-    {"text": "a cute cat", "zh": "一隻可愛的貓", "focus": ["cat"]}
+    {"text": "set up camp", "zh": "搭好營地", "focus": ["camp"]}
   ]
 }`
           }
@@ -733,13 +763,100 @@ Return ONLY valid JSON:
       const err = await res.json().catch(() => ({}));
       throw new Error(err?.error?.message || `HTTP ${res.status}`);
     }
+
     const data = await res.json();
     const parsed = parseJsonSafe(data?.choices?.[0]?.message?.content || '');
-    if (!parsed || !Array.isArray(parsed.words) || !parsed.words.length) {
-      throw new Error('AI 題目生成格式不完整，請再點一次。');
+    if (!parsed || !Array.isArray(parsed.words) || parsed.words.length < 6) {
+      throw new Error('AI 單字生成數量不足，請再點一次重試。');
     }
-    return parsed;
+
+    // Sanitize & normalize words (ensure clean chunks, no duplicates)
+    const seen = new Set();
+    const cleanWords = [];
+    for (const raw of parsed.words) {
+      const wStr = String(raw?.word || '').toLowerCase().replace(/[^a-z]/g, '');
+      if (!wStr || seen.has(wStr)) continue;
+      seen.add(wStr);
+      const chunks =
+        Array.isArray(raw.chunks) && raw.chunks.length && raw.chunks.join('').toLowerCase() === wStr
+          ? raw.chunks.map((c) => String(c).toLowerCase())
+          : autoChunkWord(wStr).map((c) => c.text);
+      cleanWords.push({
+        word: wStr,
+        chunks,
+        zh: String(raw.zh || '新單字').trim(),
+        example: String(raw.example || raw.easyExample || `Look at ${wStr}.`).trim()
+      });
+      if (cleanWords.length >= 12) break;
+    }
+
+    // Ensure earPairs strictly reference words inside cleanWords!
+    const validSet = new Set(cleanWords.map((x) => x.word));
+    const optCount = level === 'lv1' ? 2 : 3;
+    let cleanEarPairs = (Array.isArray(parsed.earPairs) ? parsed.earPairs : [])
+      .map((ep) => {
+        const tgt = String(ep?.target || '').toLowerCase().replace(/[^a-z]/g, '');
+        if (!validSet.has(tgt)) return null;
+        const validOpts = Array.from(
+          new Set(
+            (ep?.options || [])
+              .map((o) => String(o || '').toLowerCase().replace(/[^a-z]/g, ''))
+              .filter((o) => validSet.has(o))
+          )
+        );
+        if (!validOpts.includes(tgt)) validOpts.unshift(tgt);
+        for (const cand of cleanWords.map((x) => x.word)) {
+          if (validOpts.length >= optCount) break;
+          if (!validOpts.includes(cand)) validOpts.push(cand);
+        }
+        return {
+          target: tgt,
+          options: validOpts.slice(0, optCount),
+          focusSound: String(ep?.focusSound || unit.title).trim(),
+          hint: String(ep?.hint || `仔細聽母音與尾音：${tgt}`).replace(/\/[^/]+\//g, '').trim()
+        };
+      })
+      .filter(Boolean);
+
+    // Fallback earPairs if AI returned fewer than 6
+    while (cleanEarPairs.length < Math.min(6, cleanWords.length)) {
+      const targetItem = cleanWords[cleanEarPairs.length % cleanWords.length];
+      const others = cleanWords.filter((x) => x.word !== targetItem.word).slice(0, optCount - 1).map((x) => x.word);
+      cleanEarPairs.push({
+        target: targetItem.word,
+        options: [targetItem.word, ...others],
+        focusSound: unit.code,
+        hint: `注意聽「${targetItem.word}」（${targetItem.zh}）的發音細節！`
+      });
+    }
+
+    let cleanSpeak = (Array.isArray(parsed.speakItems) ? parsed.speakItems : [])
+      .filter((s) => s?.text)
+      .slice(0, 5)
+      .map((s) => ({
+        text: String(s.text).trim(),
+        zh: String(s.zh || '').trim(),
+        focus: Array.isArray(s.focus) ? s.focus : []
+      }));
+
+    if (cleanSpeak.length < 4) {
+      cleanSpeak = cleanWords.slice(0, 5).map((item, i) => ({
+        text: i < 2 && level === 'lv1' ? item.word : item.example,
+        zh: item.zh,
+        focus: [item.word]
+      }));
+    }
+
+    return {
+      words: cleanWords,
+      earPairs: cleanEarPairs.slice(0, 6),
+      speakItems: cleanSpeak
+    };
   } finally {
     timed.cleanup();
   }
+}
+
+export async function generateFreshPracticeSet({ state, unit, level = 'lv1', excludeWords = [] }) {
+  return generateUnitWordBatch({ state, unit, level, excludeWords });
 }

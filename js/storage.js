@@ -1,18 +1,18 @@
 // =========================================================
-// Everyday English Studio V3 — Triple-Layer Persistent Storage & Star Time Vault
-// - Mirrors state across localStorage + IndexedDB + CacheStorage (never loses API key!)
-// - 3 Curated Phonics-Clear Voices: Coral, Sage, Ash
-// - 3 Difficulty Tiers: Lv.1 (default), Lv.2, Lv.3
-// - Romantic "星星時光金庫" (Star Time Vault): lifetime passbook, stamps & wish notes
+// Everyday English Studio V4 — Triple-Layer Persistent Storage & Star Time Vault
+// - Per-Unit, Per-Level Independent 15★ Scoring (Lv.1 / Lv.2 / Lv.3 never overwrite each other!)
+// - Saved AI 12-Word Batches + Anti-Repeat Exclusion Memory per Unit & Level
+// - Warmup Heard-Word Checkmarks & Gentle Tricky-Word Badges
+// - Romantic "星星時光金庫" (Star Time Vault): lifetime passbook, stamps & wish notes (100% preserved!)
 // =========================================================
 
-const STATE_KEY_V3 = 'english_studio_v3';
+const STATE_KEY_V3 = 'english_studio_v3'; // Keep same primary storage key so V3 iPad data upgrades in-place seamlessly!
 const LEGACY_STATE_KEY_V2 = 'english_studio_v2';
 const LEGACY_STATE_KEY_V1 = 'storyquest_state_v1';
 const PERSIST_CACHE_NAME = 'english-studio-persist-state-v3';
 const PERSIST_CACHE_URL = '/__english_studio_persisted_state_v3__.json';
 const DB_NAME = 'EnglishStudioMediaDB';
-const DB_VERSION = 5; // v5 adds appMeta store alongside audioCache
+const DB_VERSION = 5;
 
 export const VOICE_PROFILES = [
   {
@@ -73,12 +73,16 @@ function readJsonLocal(key) {
 
 export function createDefaultVault() {
   return {
-    lifetimeStars: 0, // Never decreases! Every star ever earned is treasured forever
-    spentStars: 0, // Used when parents log a redeemed family wish (lifetimeStars stays intact!)
+    lifetimeStars: 0,
+    spentStars: 0,
     totalSessions: 0,
-    ledger: [], // [{ id, ts, unitCode, label, stars, kind: 'earn' | 'bonus' | 'wish' }]
-    wishes: [] // [{ id, ts, title, cost }]
+    ledger: [],
+    wishes: []
   };
+}
+
+function emptyThreeStepScore() {
+  return { sound: 0, spell: 0, speak: 0 };
 }
 
 function createDefaultKid(id, name, defaultKeyboard, defaultVoice) {
@@ -86,11 +90,18 @@ function createDefaultKid(id, name, defaultKeyboard, defaultVoice) {
     id,
     name,
     theme: id,
-    level: 'lv1', // 'lv1' (default beginner) | 'lv2' | 'lv3'
+    level: 'lv1', // Fallback / last active level
+    readingLevel: 'lv1', // Dedicated Reading Studio level ('lv1' | 'lv2' | 'lv3' | 'all')
     voice: defaultVoice, // 'coral' | 'sage' | 'ash'
     defaultKeyboard,
-    currentUnitId: id === 'kadrian' ? 'u01-ae' : 'u01-ae',
-    unitScores: {}, // Current map cycle scores (can be reset anytime!)
+    currentUnitId: 'u01-ae',
+    unitLevels: {}, // { [unitId]: 'lv1' | 'lv2' | 'lv3' }
+    unitLevelScores: {}, // { [unitId]: { lv1: {sound,spell,speak}, lv2: {...}, lv3: {...} } }
+    unitScores: {}, // Legacy V3 map kept synced for backwards compatibility
+    aiWordBatches: {}, // { ["unitId:level"]: [ { id, index, createdAt, level, words, earPairs, speakItems } ] }
+    activeWordBatch: {}, // { ["unitId:level"]: 'builtin' | batchId }
+    heardWords: {}, // { [word]: true }
+    trickyWords: {}, // { [word]: count }
     readingScores: {},
     savedAiReadings: [],
     trickyItems: {},
@@ -105,10 +116,10 @@ export function createDefaultState() {
   const legacyOr = v2?.openrouter || v1?.openrouter || {};
 
   return {
-    version: 3,
+    version: 4,
     deviceDefaultKid: v2?.deviceDefaultKid || null,
     coPlayTips: v2?.coPlayTips !== undefined ? v2.coPlayTips : true,
-    customPinHash: '', // Empty means verify against built-in encrypted family vault PIN
+    customPinHash: '',
     openrouter: {
       apiKey: legacyOr?.apiKey || '',
       chatModel: legacyOr?.chatModel || 'google/gemini-2.5-flash',
@@ -130,7 +141,21 @@ function normalizeKid(defKid, rawKid) {
     ...defKid,
     ...(rawKid || {}),
     level: ['lv1', 'lv2', 'lv3'].includes(rawKid?.level) ? rawKid.level : defKid.level,
+    readingLevel: ['lv1', 'lv2', 'lv3', 'all'].includes(rawKid?.readingLevel)
+      ? rawKid.readingLevel
+      : ['lv1', 'lv2', 'lv3'].includes(rawKid?.level)
+      ? rawKid.level
+      : 'lv1',
     voice: ['coral', 'sage', 'ash'].includes(rawKid?.voice) ? rawKid.voice : defKid.voice,
+    unitLevels: rawKid?.unitLevels && typeof rawKid.unitLevels === 'object' ? { ...rawKid.unitLevels } : {},
+    unitLevelScores:
+      rawKid?.unitLevelScores && typeof rawKid.unitLevelScores === 'object' ? { ...rawKid.unitLevelScores } : {},
+    aiWordBatches:
+      rawKid?.aiWordBatches && typeof rawKid.aiWordBatches === 'object' ? { ...rawKid.aiWordBatches } : {},
+    activeWordBatch:
+      rawKid?.activeWordBatch && typeof rawKid.activeWordBatch === 'object' ? { ...rawKid.activeWordBatch } : {},
+    heardWords: rawKid?.heardWords && typeof rawKid.heardWords === 'object' ? { ...rawKid.heardWords } : {},
+    trickyWords: rawKid?.trickyWords && typeof rawKid.trickyWords === 'object' ? { ...rawKid.trickyWords } : {},
     starVault: {
       ...createDefaultVault(),
       ...(rawKid?.starVault || {})
@@ -139,15 +164,34 @@ function normalizeKid(defKid, rawKid) {
   if (!Array.isArray(merged.starVault.ledger)) merged.starVault.ledger = [];
   if (!Array.isArray(merged.starVault.wishes)) merged.starVault.wishes = [];
 
-  // Migrate pre-existing V2 stars into Star Time Vault once so previous effort is never lost!
+  // Migrate any V3 flat `unitScores` into `unitLevelScores` once without losing a single star!
+  const legacyScores = merged.unitScores || {};
+  const fallbackLvl = merged.level || 'lv1';
+  for (const [uId, sc] of Object.entries(legacyScores)) {
+    if (!sc || typeof sc !== 'object') continue;
+    if (!merged.unitLevelScores[uId]) {
+      merged.unitLevelScores[uId] = {
+        lv1: emptyThreeStepScore(),
+        lv2: emptyThreeStepScore(),
+        lv3: emptyThreeStepScore()
+      };
+      const targetSlot = merged.unitLevelScores[uId][fallbackLvl] || merged.unitLevelScores[uId].lv1;
+      targetSlot.sound = Math.max(targetSlot.sound || 0, sc.sound || 0);
+      targetSlot.spell = Math.max(targetSlot.spell || 0, sc.spell || 0);
+      targetSlot.speak = Math.max(targetSlot.speak || 0, sc.speak || 0);
+      if (!merged.unitLevels[uId]) merged.unitLevels[uId] = fallbackLvl;
+    }
+  }
+
+  // Migrate pre-existing V2/V3 stars into Star Time Vault if vault was empty
   const mapSum = getKidMapStars(merged);
   if (merged.starVault.lifetimeStars === 0 && mapSum > 0 && merged.starVault.ledger.length === 0) {
     merged.starVault.lifetimeStars = mapSum;
-    merged.starVault.totalSessions = Math.max(1, Object.keys(merged.unitScores || {}).length);
+    merged.starVault.totalSessions = Math.max(1, Object.keys(merged.unitLevelScores || {}).length);
     merged.starVault.ledger.unshift({
       id: `mig-${Date.now()}-${merged.id}`,
       ts: nowTimestampLabel(),
-      unitCode: 'V2 紀錄',
+      unitCode: '歷史紀錄',
       label: '先前練習累積星數自動轉入時光金庫',
       stars: mapSum,
       kind: 'earn'
@@ -163,7 +207,7 @@ function mergeWithDefaults(parsed) {
   const merged = {
     ...def,
     ...parsed,
-    version: 3,
+    version: 4,
     openrouter: {
       ...def.openrouter,
       ...(parsed.openrouter || {}),
@@ -193,7 +237,6 @@ export function loadState() {
   return createDefaultState();
 }
 
-// Request browser persistent storage so iPadOS does not evict IndexedDB/CacheStorage
 export function requestPersistentStorage() {
   try {
     if (navigator.storage && typeof navigator.storage.persist === 'function') {
@@ -209,7 +252,6 @@ export function saveState(state) {
   } catch (e) {
     console.warn('localStorage saveState warning:', e);
   }
-  // Mirror asynchronously to IndexedDB & CacheStorage so API key and Star Vault survive Safari localStorage resets!
   saveMetaToIDB('persistedStateV3', state).catch(() => {});
   saveToCacheStorage(json).catch(() => {});
 }
@@ -235,7 +277,6 @@ async function readFromCacheStorage() {
   }
 }
 
-// Hydrate missing API key or higher Star Vault balance from IndexedDB / CacheStorage on startup!
 export async function hydratePersistentState(state) {
   requestPersistentStorage();
   const [idbState, cacheState] = await Promise.all([
@@ -246,12 +287,10 @@ export async function hydratePersistentState(state) {
   let changed = false;
   for (const backup of [idbState, cacheState]) {
     if (!backup || typeof backup !== 'object') continue;
-    // Recover API key if localStorage lost it
     if (!state.openrouter.apiKey && backup.openrouter?.apiKey) {
       state.openrouter.apiKey = backup.openrouter.apiKey;
       changed = true;
     }
-    // Recover higher Star Time Vault balances so kids NEVER lose banked stars!
     for (const kidId of ['sean', 'kadrian']) {
       const curVault = state.kids[kidId]?.starVault;
       const bakVault = backup.kids?.[kidId]?.starVault;
@@ -262,13 +301,18 @@ export async function hydratePersistentState(state) {
         };
         changed = true;
       }
-      // Also recover unitScores if localStorage was wiped completely
+      const normalizedBakKid = backup.kids?.[kidId]
+        ? normalizeKid(createDefaultKid(kidId, kidId === 'sean' ? 'Sean' : 'Kadrian', 'guided', 'coral'), backup.kids[kidId])
+        : null;
       const curMap = getKidMapStars(state.kids[kidId]);
-      const bakMap = backup.kids?.[kidId] ? getKidMapStars(backup.kids[kidId]) : 0;
-      if (curMap === 0 && bakMap > 0) {
-        state.kids[kidId].unitScores = backup.kids[kidId].unitScores || {};
-        state.kids[kidId].readingScores = backup.kids[kidId].readingScores || {};
-        state.kids[kidId].savedAiReadings = backup.kids[kidId].savedAiReadings || [];
+      const bakMap = normalizedBakKid ? getKidMapStars(normalizedBakKid) : 0;
+      if (curMap === 0 && bakMap > 0 && normalizedBakKid) {
+        state.kids[kidId].unitLevelScores = normalizedBakKid.unitLevelScores || {};
+        state.kids[kidId].unitLevels = normalizedBakKid.unitLevels || {};
+        state.kids[kidId].aiWordBatches = normalizedBakKid.aiWordBatches || {};
+        state.kids[kidId].activeWordBatch = normalizedBakKid.activeWordBatch || {};
+        state.kids[kidId].readingScores = normalizedBakKid.readingScores || {};
+        state.kids[kidId].savedAiReadings = normalizedBakKid.savedAiReadings || [];
         changed = true;
       }
     }
@@ -278,29 +322,153 @@ export async function hydratePersistentState(state) {
   return changed;
 }
 
-export function getUnitScores(kid, unitId) {
-  return (
-    kid.unitScores?.[unitId] || {
-      sound: 0,
-      spell: 0,
-      speak: 0,
-      read: 0
-    }
-  );
+// =========================================================
+// V4 Per-Unit Level State, 3-Step 15★ Scoring & AI Word Batches
+// =========================================================
+
+export function getUnitActiveLevel(kid, unitId) {
+  const lvl = kid?.unitLevels?.[unitId];
+  return ['lv1', 'lv2', 'lv3'].includes(lvl) ? lvl : 'lv1';
 }
 
-// Current active map stars (0..240 across 12 units; resets when resetting current course cycle)
+export function setUnitActiveLevel(state, kidId, unitId, level) {
+  const kid = state.kids[kidId];
+  if (!kid || !['lv1', 'lv2', 'lv3'].includes(level)) return;
+  if (!kid.unitLevels) kid.unitLevels = {};
+  kid.unitLevels[unitId] = level;
+  kid.level = level;
+  saveState(state);
+}
+
+export function getUnitLevelScores(kid, unitId, level = null) {
+  const targetLvl = level || getUnitActiveLevel(kid, unitId);
+  const entry = kid?.unitLevelScores?.[unitId]?.[targetLvl];
+  return {
+    sound: entry?.sound || 0,
+    spell: entry?.spell || 0,
+    speak: entry?.speak || 0
+  };
+}
+
+export function getUnitAllLevelsSummary(kid, unitId) {
+  const lv1 = getUnitLevelScores(kid, unitId, 'lv1');
+  const lv2 = getUnitLevelScores(kid, unitId, 'lv2');
+  const lv3 = getUnitLevelScores(kid, unitId, 'lv3');
+  const sum = (s) => (s.sound || 0) + (s.spell || 0) + (s.speak || 0);
+  return {
+    lv1: { ...lv1, total: sum(lv1) },
+    lv2: { ...lv2, total: sum(lv2) },
+    lv3: { ...lv3, total: sum(lv3) },
+    grandTotal: sum(lv1) + sum(lv2) + sum(lv3) // out of 45 ★
+  };
+}
+
+// Backwards-compatible helper returning current active level's 3-step scores
+export function getUnitScores(kid, unitId, level = null) {
+  return getUnitLevelScores(kid, unitId, level);
+}
+
+// Current cycle stars across all 12 units (Lv.1..Lv.3) + standalone reading quizzes
 export function getKidMapStars(kid) {
   let total = 0;
-  for (const scores of Object.values(kid?.unitScores || {})) {
-    total += (scores.sound || 0) + (scores.spell || 0) + (scores.speak || 0) + (scores.read || 0);
+  for (const perLvl of Object.values(kid?.unitLevelScores || {})) {
+    for (const lvl of ['lv1', 'lv2', 'lv3']) {
+      const sc = perLvl?.[lvl];
+      if (sc) {
+        total += (sc.sound || 0) + (sc.spell || 0) + (sc.speak || 0);
+      }
+    }
+  }
+  for (const rStars of Object.values(kid?.readingScores || {})) {
+    total += Number(rStars) || 0;
   }
   return total;
 }
 
-// Backwards-compatible alias
 export function getKidTotalStars(kid) {
   return getKidMapStars(kid);
+}
+
+// AI 12-Word Batch helpers per (unitId, level)
+export function getUnitAiBatches(kid, unitId, level) {
+  const key = `${unitId}:${level}`;
+  return Array.isArray(kid?.aiWordBatches?.[key]) ? kid.aiWordBatches[key] : [];
+}
+
+export function getActiveBatchId(kid, unitId, level) {
+  const key = `${unitId}:${level}`;
+  const chosen = kid?.activeWordBatch?.[key] || 'builtin';
+  if (chosen === 'builtin') return 'builtin';
+  const batches = getUnitAiBatches(kid, unitId, level);
+  return batches.some((b) => b.id === chosen) ? chosen : 'builtin';
+}
+
+export function setActiveBatchId(state, kidId, unitId, level, batchId) {
+  const kid = state.kids[kidId];
+  if (!kid) return;
+  if (!kid.activeWordBatch) kid.activeWordBatch = {};
+  kid.activeWordBatch[`${unitId}:${level}`] = batchId || 'builtin';
+  saveState(state);
+}
+
+export function saveUnitAiBatch(state, kidId, unitId, level, pack) {
+  const kid = state.kids[kidId];
+  if (!kid) return null;
+  if (!kid.aiWordBatches) kid.aiWordBatches = {};
+  if (!kid.activeWordBatch) kid.activeWordBatch = {};
+  const key = `${unitId}:${level}`;
+  const existing = Array.isArray(kid.aiWordBatches[key]) ? kid.aiWordBatches[key] : [];
+  const nextIndex = existing.reduce((mx, b) => Math.max(mx, b.index || 0), 0) + 1;
+  const batch = {
+    id: `aibatch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    index: nextIndex,
+    createdAt: nowTimestampLabel(),
+    level,
+    words: pack.words || [],
+    earPairs: pack.earPairs || [],
+    speakItems: pack.speakItems || []
+  };
+  kid.aiWordBatches[key] = [...existing, batch].slice(-12); // Keep up to 12 batches per unit+level!
+  kid.activeWordBatch[key] = batch.id;
+  saveState(state);
+  return batch;
+}
+
+export function getAllSeenWordsForUnit(kid, unit, builtInWordsList = []) {
+  const seen = new Set(builtInWordsList.map((w) => String(w).toLowerCase()));
+  for (const lvl of ['lv1', 'lv2', 'lv3']) {
+    for (const batch of getUnitAiBatches(kid, unit.id, lvl)) {
+      for (const item of batch.words || []) {
+        if (item?.word) seen.add(item.word.toLowerCase());
+      }
+    }
+  }
+  return Array.from(seen);
+}
+
+export function markWordHeard(state, kidId, word) {
+  const clean = String(word || '').toLowerCase().replace(/[^a-z]/g, '');
+  const kid = state.kids[kidId];
+  if (!clean || !kid) return;
+  if (!kid.heardWords) kid.heardWords = {};
+  if (!kid.heardWords[clean]) {
+    kid.heardWords[clean] = true;
+    saveState(state);
+  }
+}
+
+export function markWordTricky(state, kidId, word, isMissed = true) {
+  const clean = String(word || '').toLowerCase().replace(/[^a-z]/g, '');
+  const kid = state.kids[kidId];
+  if (!clean || !kid) return;
+  if (!kid.trickyWords) kid.trickyWords = {};
+  if (isMissed) {
+    kid.trickyWords[clean] = (kid.trickyWords[clean] || 0) + 1;
+  } else if (kid.trickyWords[clean]) {
+    kid.trickyWords[clean] = Math.max(0, kid.trickyWords[clean] - 1);
+    if (kid.trickyWords[clean] === 0) delete kid.trickyWords[clean];
+  }
+  saveState(state);
 }
 
 export function getKidVaultStats(kid) {
@@ -395,38 +563,50 @@ export function redeemStarWish(state, kidId, { title, cost }) {
 }
 
 const SKILL_NAMES_ZH = {
-  sound: '發音與辨音',
+  sound: '聽音拼讀',
   spell: '單字拼寫',
-  speak: '開口跟讀',
-  read: '閱讀理解'
+  speak: '開口挑戰',
+  read: '故事閱讀'
 };
 
 export function recordUnitSkillScore(state, kidId, unitId, skillKey, stars, meta = {}) {
   const kid = state.kids[kidId];
   const clamped = Math.max(1, Math.min(5, Math.round(stars)));
-  if (!kid.unitScores) kid.unitScores = {};
-  if (!kid.unitScores[unitId]) {
-    kid.unitScores[unitId] = { sound: 0, spell: 0, speak: 0, read: 0 };
+  const level = ['lv1', 'lv2', 'lv3'].includes(meta.level) ? meta.level : getUnitActiveLevel(kid, unitId);
+
+  if (!kid.unitLevelScores) kid.unitLevelScores = {};
+  if (!kid.unitLevelScores[unitId]) {
+    kid.unitLevelScores[unitId] = {
+      lv1: emptyThreeStepScore(),
+      lv2: emptyThreeStepScore(),
+      lv3: emptyThreeStepScore()
+    };
   }
-  const prev = kid.unitScores[unitId][skillKey] || 0;
+  if (!kid.unitLevelScores[unitId][level]) {
+    kid.unitLevelScores[unitId][level] = emptyThreeStepScore();
+  }
+
+  const prev = kid.unitLevelScores[unitId][level][skillKey] || 0;
   const improved = clamped > prev;
-  kid.unitScores[unitId][skillKey] = Math.max(prev, clamped);
+  kid.unitLevelScores[unitId][level][skillKey] = Math.max(prev, clamped);
   kid.currentUnitId = unitId;
   touchPracticeDay(kid);
 
   const unitCode = meta.unitCode || unitId.slice(0, 3).toUpperCase();
-  const lvlTag = (kid.level || 'lv1').toUpperCase();
+  const lvlTag = level.toUpperCase();
+  const batchSuffix = meta.batchLabel ? `・${meta.batchLabel}` : '';
   const vaultReceipt = depositToStarVault(state, kidId, {
     stars: clamped,
     unitCode,
-    label: `${SKILL_NAMES_ZH[skillKey] || skillKey}（${lvlTag}）`,
+    label: `${SKILL_NAMES_ZH[skillKey] || skillKey}（${lvlTag}${batchSuffix}）`,
     kind: 'earn'
   });
 
   return {
-    best: kid.unitScores[unitId][skillKey],
+    best: kid.unitLevelScores[unitId][level][skillKey],
     improved,
     earned: clamped,
+    level,
     vaultReceipt
   };
 }
@@ -435,20 +615,21 @@ export function recordReadingScore(state, kidId, readingId, unitId, stars, meta 
   const kid = state.kids[kidId];
   const clamped = Math.max(1, Math.min(5, Math.round(stars)));
   if (!kid.readingScores) kid.readingScores = {};
-  kid.readingScores[readingId] = Math.max(kid.readingScores[readingId] || 0, clamped);
-  if (unitId) {
-    return recordUnitSkillScore(state, kidId, unitId, 'read', clamped, meta);
-  }
+  const prev = kid.readingScores[readingId] || 0;
+  const improved = clamped > prev;
+  kid.readingScores[readingId] = Math.max(prev, clamped);
   touchPracticeDay(kid);
+
+  const lvlTag = (meta.level || 'lv1').toUpperCase();
   const vaultReceipt = depositToStarVault(state, kidId, {
     stars: clamped,
-    unitCode: '閱讀室',
-    label: meta.titleZh ? `閱讀：${meta.titleZh}` : '閱讀理解測驗',
+    unitCode: `故事館 ${lvlTag}`,
+    label: meta.titleZh ? `閱讀：${meta.titleZh}` : '故事理解測驗',
     kind: 'earn'
   });
   return {
     best: kid.readingScores[readingId],
-    improved: true,
+    improved,
     earned: clamped,
     vaultReceipt
   };
@@ -500,10 +681,17 @@ export function resetKidProgress(state, kidId, { clearAiReadings = false, resetV
   const kid = state.kids[kidId];
   if (!kid) return;
   kid.unitScores = {};
+  kid.unitLevelScores = {};
   kid.readingScores = {};
   kid.trickyItems = {};
+  kid.trickyWords = {};
+  kid.heardWords = {};
   kid.currentUnitId = 'u01-ae';
-  if (clearAiReadings) kid.savedAiReadings = [];
+  if (clearAiReadings) {
+    kid.savedAiReadings = [];
+    kid.aiWordBatches = {};
+    kid.activeWordBatch = {};
+  }
   if (resetVault) {
     kid.practiceDays = [];
     kid.starVault = createDefaultVault();
@@ -526,7 +714,6 @@ export function saveAiReading(state, kidId, passage) {
   }
 }
 
-// Portable Star Time Vault Transfer Code (so kids can carry their vault across iPads anytime!)
 export function exportVaultCode(kid) {
   const v = kid.starVault || createDefaultVault();
   const payload = {

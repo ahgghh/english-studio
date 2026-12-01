@@ -1,12 +1,18 @@
 // =========================================================
-// Module 1: Sound & Ear V3 (Lv.1-Lv.3 Adaptive + AI Fresh Set + Star Vault)
-// Zero per-letter spoiler speech; 0.05s instant human voice; Star Vault VFX
+// Module 1: Sound & Ear V4 (100% Synced with Unit Level + Active 12-Word Batch)
+// - Tests phonics chunk blending + minimal-pair ear discrimination on the active 12 words
+// - Marks heard & tricky words back onto the Unit 12-Word Tactile Wall
 // =========================================================
 
 import { classifyChunk } from '../curriculum/phonics.js';
-import { generateFreshPracticeSet } from '../openrouter.js';
-import { playSfx, prebakeAudioBatch, speakText, triggerStarCelebration } from '../audio.js';
-import { recordTrickyItem, recordUnitSkillScore } from '../storage.js';
+import { getUnitEarPairs, getUnitWords } from '../curriculum/units.js';
+import { playSfx, speakText, triggerStarCelebration } from '../audio.js';
+import {
+  markWordHeard,
+  markWordTricky,
+  recordTrickyItem,
+  recordUnitSkillScore
+} from '../storage.js';
 
 function shuffle(arr) {
   const copy = [...arr];
@@ -22,12 +28,18 @@ function getSmartDistractor(chunks) {
   if (chunks.includes('e')) return 'a';
   if (chunks.includes('sh')) return 'ch';
   if (chunks.includes('ch')) return 'sh';
-  if (chunks.includes('th')) return 'sh';
+  if (chunks.includes('th')) return 's';
   if (chunks.includes('i')) return 'e';
   if (chunks.includes('o')) return 'u';
   if (chunks.includes('u')) return 'o';
   if (chunks.includes('ck')) return 'ng';
   if (chunks.includes('ng')) return 'ck';
+  if (chunks.includes('ai') || chunks.includes('ay')) return 'ee';
+  if (chunks.includes('ee') || chunks.includes('ea')) return 'oa';
+  if (chunks.includes('ar')) return 'or';
+  if (chunks.includes('or')) return 'ar';
+  if (chunks.includes('oo')) return 'ou';
+  if (chunks.includes('ou')) return 'oi';
   return 's';
 }
 
@@ -41,35 +53,55 @@ export function accuracyToStars(correct, total) {
   return 1;
 }
 
-function pickWordsForLevel(words, level) {
-  const sorted = [...words].sort((a, b) => a.word.length - b.word.length);
-  if (level === 'lv1') return shuffle(sorted.slice(0, Math.min(8, sorted.length))).slice(0, 4);
-  return shuffle(words).slice(0, 4);
+function adaptEarPairsForLevel(rawEarPairs, words, level) {
+  const optCount = level === 'lv1' ? 2 : 3;
+  const wordNames = words.map((w) => w.word);
+  return shuffle(rawEarPairs)
+    .slice(0, Math.min(5, rawEarPairs.length))
+    .map((ep) => {
+      const others = (ep.options || []).filter((o) => o !== ep.target);
+      const pool = [...others, ...wordNames.filter((w) => w !== ep.target && !others.includes(w))];
+      const chosen = [ep.target, ...pool.slice(0, optCount - 1)];
+      return {
+        ...ep,
+        options: shuffle(chosen)
+      };
+    });
 }
 
-function adaptEarPairsForLevel(earPairs, level) {
-  const picked = shuffle(earPairs).slice(0, level === 'lv1' ? 4 : Math.min(5, earPairs.length));
-  if (level !== 'lv1') return picked;
-  // Lv.1 keeps 2 crisp binary choices so beginners focus purely on the target contrast
-  return picked.map((ep) => {
-    if (ep.options.length <= 2) return ep;
-    const others = ep.options.filter((o) => o !== ep.target);
-    return { ...ep, options: shuffle([ep.target, others[0]]) };
-  });
-}
+const CHUNK_TYPE_LABEL = {
+  va: '大嘴 a',
+  ve: '微笑 e',
+  v: '短母音',
+  d: '合體音',
+  m: '長/雙母音',
+  c: '子音'
+};
 
 export function renderSoundEar(
   container,
-  { state, kid, unit, customSet = null, renderStarsHtml, onFinishUnitSkill, onNextSkill, onToast }
+  {
+    state,
+    kid,
+    unit,
+    level = 'lv1',
+    activePack = null,
+    renderStarsHtml,
+    onFinishUnitSkill,
+    onNextSkill
+  }
 ) {
-  const level = kid.level || 'lv1';
   const voice = kid.voice || 'coral';
-  const sourceWords = customSet?.words?.length ? customSet.words : unit.words;
+  const sourceWords = activePack?.words?.length ? activePack.words : getUnitWords(unit, level);
+  const rawEarPairs = activePack?.earPairs?.length ? activePack.earPairs : getUnitEarPairs(unit, level);
+  const batchLabel = activePack?.batchLabel || '課本標準 12 字';
 
-  const blendWords = customSet?.words?.length
-    ? customSet.words.slice(0, 4)
-    : pickWordsForLevel(sourceWords, level);
-  const earPairs = adaptEarPairsForLevel(unit.earPairs, level);
+  // Prioritize any tricky words so practice reinforces weak spots!
+  const prioritized = [...sourceWords].sort(
+    (a, b) => (kid.trickyWords?.[b.word] || 0) - (kid.trickyWords?.[a.word] || 0)
+  );
+  const blendWords = shuffle(prioritized.slice(0, 8)).slice(0, 5);
+  const earPairs = adaptEarPairsForLevel(rawEarPairs, sourceWords, level);
   const totalSteps = blendWords.length + earPairs.length;
 
   let stepIdx = 0;
@@ -81,15 +113,10 @@ export function renderSoundEar(
   let tiles = [];
   let earMsg = '';
   let wrongPickedOpt = '';
-  let isGeneratingAi = false;
   let finished = false;
   let finalScore = null;
 
-  const wordLookup = Object.fromEntries([...unit.words, ...sourceWords].map((w) => [w.word, w]));
-
-  function exampleFor(item) {
-    return level === 'lv1' ? item.easyExample || item.example || '' : item.example || item.easyExample || '';
-  }
+  const wordLookup = Object.fromEntries(sourceWords.map((w) => [w.word.toLowerCase(), w]));
 
   function setupBlend() {
     const item = blendWords[stepIdx];
@@ -109,48 +136,35 @@ export function renderSoundEar(
 
   setupBlend();
 
-  async function handleGenerateAiSet() {
-    if (isGeneratingAi) return;
-    isGeneratingAi = true;
+  function finishSession() {
+    const stars = accuracyToStars(firstTryCorrect, totalSteps);
+    finalScore = recordUnitSkillScore(state, kid.id, unit.id, 'sound', stars, {
+      unitCode: unit.code,
+      level,
+      batchLabel
+    });
+    finished = true;
+    playSfx(finalScore.vaultReceipt?.newlyUnlocked?.length ? 'milestone' : stars === 5 ? 'star5' : 'vault');
+    if (onFinishUnitSkill) onFinishUnitSkill();
     render();
-    try {
-      const fresh = await generateFreshPracticeSet({ state, unit, level });
-      const textsToBake = [];
-      fresh.words.forEach((w) => {
-        textsToBake.push(w.word);
-        if (w.easyExample) textsToBake.push(w.easyExample);
-      });
-      await prebakeAudioBatch(textsToBake, { state, voice, timeoutMs: 5500 });
-      playSfx('ok');
-      if (onToast) onToast('AI 已生成一組全新辨音與拼讀題！');
-      renderSoundEar(container, {
-        state,
-        kid,
-        unit,
-        customSet: fresh,
-        renderStarsHtml,
-        onFinishUnitSkill,
-        onNextSkill,
-        onToast
-      });
-    } catch (err) {
-      isGeneratingAi = false;
-      if (onToast) onToast(err.message);
-      render();
-    }
+    triggerStarCelebration({ stars, vaultReceipt: finalScore.vaultReceipt });
   }
 
   function render() {
+    const lvlBadge = level.toUpperCase();
+
     if (finished && finalScore) {
       const receipt = finalScore.vaultReceipt;
       container.innerHTML = `
         <div class="stage-wrap">
           <div class="card practice-card">
-            <div style="font-size:0.86rem; font-weight:700; color:var(--ink-muted);">${unit.code}｜發音與辨音結算</div>
-            <h2 style="margin:0;">本次得分</h2>
+            <div class="step-eyebrow-pill">${unit.code}・${lvlBadge}・${batchLabel}｜聽音拼讀結算</div>
+            <h2 style="margin:0;">本次聽音拼讀成績</h2>
             <div>${renderStarsHtml(finalScore.earned, 'lg')}</div>
-            <div style="font-size:1.1rem; font-weight:700;">
-              一次答對 ${firstTryCorrect} / ${totalSteps} 題（本輪獲得 ${finalScore.earned} 顆星${finalScore.improved ? '・刷新單元紀錄！' : ''}）
+            <div style="font-size:1.08rem; font-weight:700;">
+              一次答對 ${firstTryCorrect} / ${totalSteps} 題（本輪獲得 ${finalScore.earned} 顆星${
+        finalScore.improved ? `・刷新 ${lvlBadge} 紀錄！` : ''
+      }）
             </div>
             ${
               receipt
@@ -170,43 +184,51 @@ export function renderSoundEar(
             ${
               missedWords.length
                 ? `<div class="result-panel retry">
-                     <strong>本次可多留意複習的字（點一下聽發音）：</strong>
+                     <strong>這幾個字已幫你在單字牆標上小提醒（點一下再聽慢速）：</strong>
                      <div class="unit-banner-words" style="justify-content:center; margin-top:10px;">
-                       ${missedWords.map((w) => `<button class="word-pill" data-replay-missed="${w}">${w}</button>`).join('')}
+                       ${missedWords
+                         .map((w) => `<button class="word-pill" data-replay-missed="${w}">🔊 ${w}</button>`)
+                         .join('')}
                      </div>
                    </div>`
-                : `<div class="result-panel good">全部一次答對！耳朵對這組音素的分辨非常敏銳。</div>`
+                : `<div class="result-panel good">全部一次答對！你的耳朵已經完全抓到這組發音細節了！</div>`
             }
             <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:6px;">
-              <button class="btn btn-secondary" id="btn-retry-sound">再練一組題目</button>
-              <button class="btn btn-soft" id="btn-ai-sound" ${isGeneratingAi ? 'disabled' : ''}>
-                ${isGeneratingAi ? 'AI 出題並錄音中...' : '✨ AI 隨機出新詞再練'}
-              </button>
-              <button class="btn btn-primary" id="btn-go-spell">前往下一步：單字拼寫 →</button>
+              <button class="btn btn-secondary" id="btn-back-unit">← 返回單字牆／換 AI 新詞組</button>
+              <button class="btn btn-soft" id="btn-retry-sound">再練一輪</button>
+              <button class="btn btn-primary" id="btn-go-spell">前往 STEP 02：單字拼寫 →</button>
             </div>
           </div>
         </div>
       `;
       container.querySelectorAll('[data-replay-missed]').forEach((b) => {
-        b.addEventListener('click', () => speakText(b.dataset.replayMissed, { state, voice, rate: 0.9 }));
+        b.addEventListener('click', () => speakText(b.dataset.replayMissed, { state, voice, rate: 0.75 }));
       });
+      container.querySelector('#btn-back-unit')?.addEventListener('click', () => onNextSkill('unit'));
       container.querySelector('#btn-retry-sound')?.addEventListener('click', () => {
-        renderSoundEar(container, { state, kid, unit, renderStarsHtml, onFinishUnitSkill, onNextSkill, onToast });
+        renderSoundEar(container, {
+          state,
+          kid,
+          unit,
+          level,
+          activePack,
+          renderStarsHtml,
+          onFinishUnitSkill,
+          onNextSkill
+        });
       });
-      container.querySelector('#btn-ai-sound')?.addEventListener('click', handleGenerateAiSet);
       container.querySelector('#btn-go-spell')?.addEventListener('click', () => onNextSkill('spell'));
       return;
     }
 
     const isBlend = stepIdx < blendWords.length;
     const pct = Math.round(((stepIdx + (stepSolved ? 1 : 0)) / totalSteps) * 100);
-    const parentStrip = `<div class="parent-tip-strip"><strong>陪練提示</strong><span>${unit.parentTip}</span></div>`;
 
     let cardBody = '';
 
     if (isBlend) {
       const item = blendWords[stepIdx];
-      const exSent = exampleFor(item);
+      const exSent = item.example || item.easyExample || '';
       const slotsHtml = item.chunks
         .map((_, idx) => {
           const tid = placedIds[idx];
@@ -219,22 +241,20 @@ export function renderSoundEar(
         .map(
           (t) => `<button class="ph-tile type-${t.type} ${t.used ? 'used' : ''}" data-tile="${t.id}" ${t.used ? 'disabled' : ''}>
             <span>${t.text}</span>
-            <small>${t.type === 'va' ? '短 a' : t.type === 've' ? '短 e' : t.type === 'd' ? '合體音' : '音素'}</small>
+            <small>${CHUNK_TYPE_LABEL[t.type] || '音素'}</small>
           </button>`
         )
         .join('');
 
       cardBody = `
         <div class="card practice-card">
-          <div style="font-size:0.86rem; font-weight:700; color:var(--ink-muted);">
-            階段 1 / 2・音素拼讀（聽單字發音，依序點選音素拼起來）
-          </div>
+          <div class="step-eyebrow-pill">前半場・音素積木拼讀（聽聲音，把發音積木照順序排好）</div>
           <div class="phonics-word-visual">
             <div class="phonics-meaning">${item.zh}</div>
             ${exSent ? `<div class="phonics-context-en">${exSent.replace(new RegExp(`\\b${item.word}\\b`, 'i'), '_____')}</div>` : ''}
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
-            <button class="btn btn-primary" id="btn-hear-word">播放單字 1.0x</button>
+            <button class="btn btn-primary" id="btn-hear-word">🔊 聽單字 1.0x</button>
             <button class="btn btn-secondary" id="btn-hear-slow">0.75x 慢速</button>
             <button class="btn btn-secondary" id="btn-hear-xslow">0.5x 超慢速</button>
           </div>
@@ -243,13 +263,13 @@ export function renderSoundEar(
           ${
             stepSolved
               ? `<div class="result-panel good">
-                   <div style="font-family:var(--font-en); font-size:1.5rem; font-weight:800; color:var(--success);">
+                   <div style="font-family:var(--font-en); font-size:1.55rem; font-weight:800; color:var(--success);">
                      ${item.chunks.join(' · ')} = ${item.word}
                    </div>
-                   ${exSent ? `<div style="font-size:0.94rem; color:var(--ink-secondary); margin:4px 0 14px;">${exSent}</div>` : ''}
+                   ${exSent ? `<div style="font-size:0.96rem; color:var(--ink-secondary); margin:4px 0 14px;">${exSent}</div>` : ''}
                    <button class="btn btn-primary" id="btn-next-step">下一題 →</button>
                  </div>`
-              : `<div style="font-size:0.84rem; color:var(--ink-muted);">點錯音素可點上方空格收回。</div>`
+              : `<div style="font-size:0.85rem; color:var(--ink-muted);">點錯積木沒關係，點上方格子就能收回來重選。</div>`
           }
         </div>
       `;
@@ -257,23 +277,21 @@ export function renderSoundEar(
       const q = earPairs[stepIdx - blendWords.length];
       const optsHtml = q.options
         .map((opt) => {
-          const info = wordLookup[opt];
+          const info = wordLookup[opt.toLowerCase()];
           const cls = stepSolved && opt === q.target ? 'correct' : wrongPickedOpt === opt ? 'wrong' : '';
           return `<button class="choice-card ${cls}" data-ear="${opt}">
             <span class="choice-word">${opt}</span>
-            <small style="color:var(--ink-secondary);">${info ? info.zh : ''}</small>
+            <small style="color:var(--ink-secondary); font-weight:600;">${info ? info.zh : ''}</small>
           </button>`;
         })
         .join('');
 
       cardBody = `
         <div class="card practice-card">
-          <div style="font-size:0.86rem; font-weight:700; color:var(--primary);">
-            階段 2 / 2・辨音聽力（聚焦：${q.focusSound}）
-          </div>
-          <div style="font-size:1.06rem; font-weight:700;">仔細聽發音，選出你聽到的正確單字</div>
+          <div class="step-eyebrow-pill">後半場・耳朵辨音挑戰（${q.focusSound}）</div>
+          <div style="font-size:1.1rem; font-weight:700;">仔細聽老師唸哪一個字，把它選出來！</div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
-            <button class="btn btn-primary" id="btn-ear-play">播放題目 1.0x</button>
+            <button class="btn btn-primary" id="btn-ear-play">🔊 播放題目 1.0x</button>
             <button class="btn btn-secondary" id="btn-ear-slow">0.75x 慢速</button>
             <button class="btn btn-secondary" id="btn-ear-xslow">0.5x 超慢速</button>
           </div>
@@ -286,7 +304,7 @@ export function renderSoundEar(
                      stepSolved
                        ? `<div style="margin-top:12px;">
                             <button class="btn btn-primary" id="btn-next-step">
-                              ${stepIdx + 1 >= totalSteps ? '存入星星並查看成績 →' : '下一題 →'}
+                              ${stepIdx + 1 >= totalSteps ? '存入星星並看成績 →' : '下一題 →'}
                             </button>
                           </div>`
                        : ''
@@ -302,120 +320,126 @@ export function renderSoundEar(
       <div class="stage-wrap">
         <div class="stage-header">
           <div>
-            <div style="font-size:0.8rem; font-weight:700; color:var(--ink-muted);">${unit.code}｜1. 發音與辨音（${level.toUpperCase()}）</div>
+            <div style="font-size:0.8rem; font-weight:700; color:var(--primary);">${unit.code}｜STEP 01 聽音拼讀（${lvlBadge}・${batchLabel}）</div>
             <h2 style="margin:2px 0 0; font-size:1.22rem;">${unit.title}</h2>
           </div>
           <div class="stage-progress-box">
             <div class="stage-progress-meta">
-              <span>進度</span>
+              <span>闖關進度</span>
               <span>${stepIdx + 1} / ${totalSteps}</span>
             </div>
             <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
           </div>
-          <button class="btn btn-soft btn-sm" id="btn-top-ai-sound" ${isGeneratingAi ? 'disabled' : ''}>
-            ${isGeneratingAi ? 'AI 出題中...' : '✨ AI 換新詞'}
-          </button>
         </div>
-        <div class="cue-box"><strong>發音重點：</strong>${unit.mouthCue}</div>
-        ${parentStrip}
+        <div class="parent-tip-strip"><strong>陪練提示</strong><span>${unit.parentTip}</span></div>
         ${cardBody}
       </div>
     `;
 
-    bind(isBlend);
-  }
-
-  function bind(isBlend) {
-    container.querySelector('#btn-top-ai-sound')?.addEventListener('click', handleGenerateAiSet);
-
+    // Bind events
     if (isBlend) {
       const item = blendWords[stepIdx];
       container.querySelector('#btn-hear-word')?.addEventListener('click', () => {
+        markWordHeard(state, kid.id, item.word);
         speakText(item.word, { state, voice, rate: 1.0 });
       });
       container.querySelector('#btn-hear-slow')?.addEventListener('click', () => {
+        markWordHeard(state, kid.id, item.word);
         speakText(item.word, { state, voice, rate: 0.75 });
       });
       container.querySelector('#btn-hear-xslow')?.addEventListener('click', () => {
+        markWordHeard(state, kid.id, item.word);
         speakText(item.word, { state, voice, rate: 0.5 });
       });
 
-      container.querySelectorAll('[data-tile]').forEach((btn) => {
-        btn.addEventListener('click', () => {
+      container.querySelectorAll('[data-rm-slot]').forEach((slotBtn) => {
+        slotBtn.addEventListener('click', () => {
           if (stepSolved) return;
-          const id = Number(btn.dataset.tile);
-          const tile = tiles.find((t) => t.id === id);
+          const slotIdx = Number(slotBtn.dataset.rmSlot);
+          const tid = placedIds[slotIdx];
+          if (tid === undefined) return;
+          const tile = tiles.find((t) => t.id === tid);
+          if (tile) tile.used = false;
+          placedIds.splice(slotIdx, 1);
+          playSfx('tap');
+          render();
+        });
+      });
+
+      container.querySelectorAll('[data-tile]').forEach((tileBtn) => {
+        tileBtn.addEventListener('click', () => {
+          if (stepSolved) return;
+          const tid = Number(tileBtn.dataset.tile);
+          const tile = tiles.find((t) => t.id === tid);
           if (!tile || tile.used) return;
+          if (placedIds.length >= item.chunks.length) return;
+
+          // Zero per-letter spoiler speech! Pure tactile tap SFX only.
           playSfx('tap');
           tile.used = true;
-          placedIds.push(id);
+          placedIds.push(tid);
 
           if (placedIds.length === item.chunks.length) {
-            const built = placedIds.map((tid) => tiles.find((t) => t.id === tid).text).join('');
-            if (built === item.chunks.join('')) {
+            const formed = placedIds.map((id) => tiles.find((x) => x.id === id)?.text || '').join('');
+            if (formed.toLowerCase() === item.word.toLowerCase()) {
               stepSolved = true;
-              if (!missedThisStep) firstTryCorrect += 1;
+              markWordHeard(state, kid.id, item.word);
+              if (!missedThisStep) {
+                firstTryCorrect += 1;
+                markWordTricky(state, kid.id, item.word, false);
+              }
               playSfx('ok');
-              setTimeout(() => speakText(item.word, { state, voice, rate: 0.94 }), 200);
+              speakText(item.word, { state, voice, rate: 0.95 });
             } else {
               missedThisStep = true;
               if (!missedWords.includes(item.word)) missedWords.push(item.word);
-              recordTrickyItem(state, kid.id, `${item.word} (${unit.code})`, 1);
+              markWordTricky(state, kid.id, item.word, true);
+              recordTrickyItem(state, kid.id, `拼讀：${item.word}`, 1);
               playSfx('miss');
-              setTimeout(() => {
-                tiles.forEach((t) => (t.used = false));
-                placedIds = [];
-                render();
-              }, 560);
+              // Reset wrong placement gently after brief feedback
+              tiles.forEach((t) => (t.used = false));
+              placedIds = [];
+              speakText(item.word, { state, voice, rate: 0.75 });
             }
           }
           render();
         });
       });
-
-      container.querySelectorAll('[data-rm-slot]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          if (stepSolved) return;
-          const idx = Number(btn.dataset.rmSlot);
-          const tid = placedIds[idx];
-          if (tid === undefined) return;
-          const tile = tiles.find((t) => t.id === tid);
-          if (tile) tile.used = false;
-          placedIds.splice(idx, 1);
-          playSfx('tap');
-          render();
-        });
-      });
     } else {
       const q = earPairs[stepIdx - blendWords.length];
-      container.querySelector('#btn-ear-play')?.addEventListener('click', () => {
-        speakText(q.target, { state, voice, rate: 1.0 });
-      });
-      container.querySelector('#btn-ear-slow')?.addEventListener('click', () => {
-        speakText(q.target, { state, voice, rate: 0.75 });
-      });
-      container.querySelector('#btn-ear-xslow')?.addEventListener('click', () => {
-        speakText(q.target, { state, voice, rate: 0.5 });
-      });
-      container.querySelectorAll('[data-ear]').forEach((btn) => {
-        btn.addEventListener('click', () => {
+      container.querySelector('#btn-ear-play')?.addEventListener('click', () =>
+        speakText(q.target, { state, voice, rate: 1.0 })
+      );
+      container.querySelector('#btn-ear-slow')?.addEventListener('click', () =>
+        speakText(q.target, { state, voice, rate: 0.75 })
+      );
+      container.querySelector('#btn-ear-xslow')?.addEventListener('click', () =>
+        speakText(q.target, { state, voice, rate: 0.5 })
+      );
+
+      container.querySelectorAll('[data-ear]').forEach((choiceBtn) => {
+        choiceBtn.addEventListener('click', () => {
           if (stepSolved) return;
-          const picked = btn.dataset.ear;
+          const picked = choiceBtn.dataset.ear;
           if (picked === q.target) {
             stepSolved = true;
             wrongPickedOpt = '';
-            if (!missedThisStep) firstTryCorrect += 1;
-            recordTrickyItem(state, kid.id, q.focusSound, -1);
+            markWordHeard(state, kid.id, q.target);
+            if (!missedThisStep) {
+              firstTryCorrect += 1;
+              markWordTricky(state, kid.id, q.target, false);
+            }
+            earMsg = `答對了！就是「${q.target}」—— ${q.hint}`;
             playSfx('ok');
-            earMsg = `答對了！就是 ${q.target}。`;
-            speakText(q.target, { state, voice, rate: 0.94 });
+            speakText(q.target, { state, voice, rate: 0.95 });
           } else {
             missedThisStep = true;
             wrongPickedOpt = picked;
             if (!missedWords.includes(q.target)) missedWords.push(q.target);
-            recordTrickyItem(state, kid.id, q.focusSound, 1);
+            markWordTricky(state, kid.id, q.target, true);
+            recordTrickyItem(state, kid.id, `聽辨：${q.target} vs ${picked}`, 1);
+            earMsg = `差一點點！剛剛聽到的是「${q.hint}」，再點 0.75x 慢速聽一次！`;
             playSfx('miss');
-            earMsg = `剛才選的是 ${picked}。提示：${q.hint}，再聽一次選選看！`;
             speakText(q.target, { state, voice, rate: 0.75 });
           }
           render();
@@ -424,27 +448,23 @@ export function renderSoundEar(
     }
 
     container.querySelector('#btn-next-step')?.addEventListener('click', () => {
+      if (stepIdx + 1 >= totalSteps) {
+        finishSession();
+        return;
+      }
       stepIdx += 1;
       earMsg = '';
       wrongPickedOpt = '';
+      stepSolved = false;
+      missedThisStep = false;
       if (stepIdx < blendWords.length) {
         setupBlend();
         render();
-        setTimeout(() => speakText(blendWords[stepIdx].word, { state, voice, rate: 1.0 }), 200);
-      } else if (stepIdx < totalSteps) {
-        stepSolved = false;
-        missedThisStep = false;
-        render();
-        const q = earPairs[stepIdx - blendWords.length];
-        setTimeout(() => speakText(q.target, { state, voice, rate: 1.0 }), 200);
+        setTimeout(() => speakText(blendWords[stepIdx].word, { state, voice, rate: 1.0 }), 180);
       } else {
-        const stars = accuracyToStars(firstTryCorrect, totalSteps);
-        finalScore = recordUnitSkillScore(state, kid.id, unit.id, 'sound', stars, { unitCode: unit.code });
-        finished = true;
-        playSfx(finalScore.vaultReceipt?.newlyUnlocked?.length ? 'milestone' : stars === 5 ? 'star5' : 'vault');
-        onFinishUnitSkill();
+        const nextQ = earPairs[stepIdx - blendWords.length];
         render();
-        triggerStarCelebration({ stars, vaultReceipt: finalScore.vaultReceipt });
+        setTimeout(() => speakText(nextQ.target, { state, voice, rate: 1.0 }), 180);
       }
     });
   }
@@ -454,5 +474,5 @@ export function renderSoundEar(
     if (document.body.contains(container) && blendWords[0]) {
       speakText(blendWords[0].word, { state, voice, rate: 1.0 });
     }
-  }, 180);
+  }, 220);
 }
