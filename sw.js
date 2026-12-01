@@ -1,5 +1,5 @@
-const CACHE_NAME = 'english-studio-v4.0.0';
-const AUDIO_CACHE_NAME = 'english-studio-static-voices-v4';
+const CACHE_NAME = 'english-studio-v4.1.0';
+const AUDIO_CACHE_NAME = 'english-studio-static-voices-v4.1';
 const STATIC_ASSETS = [
   './',
   './index.html',

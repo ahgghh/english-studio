@@ -14,29 +14,44 @@ const PERSIST_CACHE_URL = '/__english_studio_persisted_state_v3__.json';
 const DB_NAME = 'EnglishStudioMediaDB';
 const DB_VERSION = 5;
 
+export const CHAT_MODEL_OPTIONS = [
+  { id: 'google/gemini-3.7-flash', label: 'Gemini 3.7 Flash（推薦・口說辨音最準）' },
+  { id: 'google/gemini-3.6-flash', label: 'Gemini 3.6 Flash（標準備援）' },
+  { id: 'google/gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite（極速輕量）' }
+];
+
+export const DEFAULT_CHAT_MODEL = 'google/gemini-3.7-flash';
+const DEPRECATED_CHAT_MODELS = new Set(['google/gemini-2.5-flash', 'google/gemini-2.0-flash-001', 'google/gemini-2.0-flash']);
+
+export function normalizeChatModel(rawModel) {
+  const m = String(rawModel || '').trim();
+  if (!m || DEPRECATED_CHAT_MODELS.has(m)) return DEFAULT_CHAT_MODEL;
+  return m;
+}
+
 export const VOICE_PROFILES = [
   {
     id: 'coral',
-    name: 'Coral',
-    label: 'Coral・溫暖女老師',
-    shortLabel: 'Coral 女聲',
-    desc: '溫潤親切，短母音 a / e 開口度對比最明顯',
+    name: 'Ava',
+    label: 'Ava・溫潤女老師',
+    shortLabel: 'Ava 女聲',
+    desc: '自然溫暖的美式女聲，母音開口度清晰好模仿',
     sample: 'Hi! Let us learn English together.'
   },
   {
     id: 'sage',
-    name: 'Sage',
-    label: 'Sage・清亮慢讀女聲',
-    shortLabel: 'Sage 清亮',
-    desc: '咬字極度乾淨，字尾 sh / ch / th / t / k 細節最清楚',
+    name: 'Aria',
+    label: 'Aria・清亮女老師',
+    shortLabel: 'Aria 清亮',
+    desc: '字正腔圓的美式女聲，字尾子音細節非常清楚',
     sample: 'Listen closely to every clear sound.'
   },
   {
     id: 'ash',
-    name: 'Ash',
-    label: 'Ash・沉穩男老師',
-    shortLabel: 'Ash 男聲',
-    desc: '渾厚清楚美式男聲，幫助耳朵適應不同聲音頻率',
+    name: 'Andrew',
+    label: 'Andrew・沉穩男老師',
+    shortLabel: 'Andrew 男聲',
+    desc: '厚實清晰的美式男聲，幫助耳朵熟悉不同聲線',
     sample: 'Great job! Keep up the steady practice.'
   }
 ];
@@ -122,8 +137,8 @@ export function createDefaultState() {
     customPinHash: '',
     openrouter: {
       apiKey: legacyOr?.apiKey || '',
-      chatModel: legacyOr?.chatModel || 'google/gemini-2.5-flash',
-      ttsModel: 'openai/gpt-audio-mini',
+      chatModel: normalizeChatModel(legacyOr?.chatModel),
+      ttsModel: 'openai/gpt-audio',
       ttsVoice: ['coral', 'sage', 'ash'].includes(legacyOr?.ttsVoice) ? legacyOr.ttsVoice : 'coral',
       dailyLimit: Math.max(300, legacyOr?.dailyLimit || 300),
       usageDate: todayKey(),
@@ -211,7 +226,8 @@ function mergeWithDefaults(parsed) {
     openrouter: {
       ...def.openrouter,
       ...(parsed.openrouter || {}),
-      ttsModel: 'openai/gpt-audio-mini',
+      chatModel: normalizeChatModel(parsed.openrouter?.chatModel),
+      ttsModel: 'openai/gpt-audio',
       dailyLimit: Math.max(300, parsed.openrouter?.dailyLimit || 300)
     },
     kids: {

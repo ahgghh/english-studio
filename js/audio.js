@@ -441,24 +441,34 @@ export async function speakText(text, { state = null, voice = null, rate = 1.0, 
   const cacheKey = `${activeVoice}:v5:${clean.toLowerCase()}`;
 
   try {
-    // 1. 0.05s Instant Static Pre-baked MP3 (Zero API wait, zero cost!)
+    // 1. Instant Static Pre-baked MP3 (Single-path Blob fetch -> RAM cache -> play, with 1 retry for iPad Safari!)
     if (!skipCache && hasStaticMp3(activeVoice, hash)) {
       const staticKey = `static:${activeVoice}:${hash}`;
-      const ramBlob = memAudioCache.get(staticKey);
-      if (ramBlob) {
-        const ok = await playBlobAtRate(ramBlob, clampedRate, mySession);
-        if (ok) return { source: 'static-ram', error: '' };
+      let blob = memAudioCache.get(staticKey);
+      if (!blob) {
+        const staticUrl = `./assets/audio/${activeVoice}/${hash}.mp3`;
+        try {
+          const resp = await fetch(staticUrl, { signal: controller.signal });
+          if (resp.ok) {
+            const fetched = await resp.blob();
+            if (fetched && fetched.size > 300) {
+              blob = fetched;
+              memAudioCache.set(staticKey, blob);
+            }
+          }
+        } catch {}
       }
-      const staticUrl = `./assets/audio/${activeVoice}/${hash}.mp3`;
-      // Also cache into RAM in background
-      fetch(staticUrl)
-        .then((r) => (r.ok ? r.blob() : null))
-        .then((b) => {
-          if (b && b.size > 200) memAudioCache.set(staticKey, b);
-        })
-        .catch(() => {});
-      const ok = await playAudioUrlAtRate(staticUrl, clampedRate, mySession);
-      if (ok) return { source: 'static-mp3', error: '' };
+      if (mySession !== speakSessionId) return { source: 'aborted', error: '' };
+      if (blob) {
+        ensureAudioCtx();
+        let ok = await playBlobAtRate(blob, clampedRate, mySession);
+        if (!ok && mySession === speakSessionId) {
+          await new Promise((r) => setTimeout(r, 90));
+          ensureAudioCtx();
+          ok = await playBlobAtRate(blob, clampedRate, mySession);
+        }
+        if (ok) return { source: 'static-mp3', error: '' };
+      }
     }
 
     // 2. Cached AI-generated clip (Memory / IndexedDB)

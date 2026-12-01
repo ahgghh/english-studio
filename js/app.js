@@ -323,9 +323,8 @@ function renderLauncher() {
   mainView.innerHTML = `
     <div class="launcher-wrap">
       <div class="launcher-header">
-        <span class="studio-kicker">YOUTH ENGLISH STUDIO V4</span>
         <h1>Everyday English Studio</h1>
-        <p>三階自然發音單字工作台 × 獨立分級故事與科學小百科</p>
+        <p>自然發音、單字拼寫、開口跟讀與分級故事閱讀</p>
       </div>
 
       <div class="profile-cards-grid">
@@ -540,12 +539,11 @@ function renderHome() {
   mainView.innerHTML = `
     <div class="home-hero-banner">
       <div style="flex:1 1 340px;">
-        <div class="studio-kicker">PERSONALIZED YOUTH STUDIO</div>
         <h1>${kid.name} 的英語訓練室</h1>
         <p>${
           homeTab === 'units'
-            ? '點進任一課即可選擇 Lv.1～Lv.3 不同難度的 12 個單字，也能用 AI 無限換新單字！'
-            : `獨立分級閱讀館：收錄 ${totalLibCount} 篇繪本短句、生活對話與科學小百科。`
+            ? '選一課進入練習，可自由切換 Lv.1～Lv.3 單字難度或用 AI 換新單字。'
+            : `共收錄 ${totalLibCount} 篇分級故事與科學小百科，也可隨時用 AI 寫新故事。`
         }</p>
       </div>
       <div style="display:flex; flex-direction:column; align-items:flex-end; gap:8px; flex-shrink:0;">
@@ -859,8 +857,8 @@ function renderUnitHub() {
               <span class="skill-icon-badge">⌨️</span>
               <span class="skill-step-num">STEP 02｜聽音拼字</span>
             </div>
-            <h3>防破梗鍵盤單字拼寫</h3>
-            <p>聽極速真人發音與 ${lvlObj.short} 例句，親手把這批單字正確拼出來。</p>
+            <h3>單字拼寫</h3>
+            <p>聽真人發音與 ${lvlObj.short} 例句，親手把這批單字正確拼出來。</p>
           </div>
           <div class="skill-card-footer">
             ${renderStarsHtml(sc.spell, 'md')}
@@ -874,8 +872,8 @@ function renderUnitHub() {
               <span class="skill-icon-badge">🎙️</span>
               <span class="skill-step-num">STEP 03｜開口挑戰</span>
             </div>
-            <h3>AI 盲聽防吼口說評分</h3>
-            <p>自然清楚唸出單字與實用短句，AI 盲聽母音與尾音細節，誠實挑戰 5 顆星！</p>
+            <h3>開口跟讀測驗</h3>
+            <p>自然清楚唸出單字與實用短句，即時檢查母音與尾音發音，挑戰 5 顆星！</p>
           </div>
           <div class="skill-card-footer">
             ${renderStarsHtml(sc.speak, 'md')}

@@ -8,7 +8,9 @@
 import { UNITS } from './curriculum/units.js';
 import { testOpenRouterConnection } from './openrouter.js';
 import {
+  CHAT_MODEL_OPTIONS,
   clearAudioCache,
+  DEFAULT_CHAT_MODEL,
   depositToStarVault,
   exportVaultCode,
   getAudioCacheCount,
@@ -16,6 +18,7 @@ import {
   getKidVaultStats,
   getUnitAllLevelsSummary,
   importVaultCode,
+  normalizeChatModel,
   redeemStarWish,
   resetAllProgress,
   resetKidProgress,
@@ -417,19 +420,26 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
 
   function close() {
     modalBackdrop.classList.add('hidden');
+    onStateUpdated();
   }
 
-  function persistApiFieldsFromDom() {
+  function persistApiFieldsFromDom(syncParentView = false) {
     const keyInput = modalDialog.querySelector('#inp-key');
     const chatInput = modalDialog.querySelector('#inp-chat');
     const voiceSel = modalDialog.querySelector('#sel-voice');
     const limitInput = modalDialog.querySelector('#inp-limit');
     if (keyInput) state.openrouter.apiKey = keyInput.value.trim();
-    if (chatInput) state.openrouter.chatModel = chatInput.value.trim() || 'google/gemini-2.5-flash';
-    if (voiceSel) state.openrouter.ttsVoice = voiceSel.value;
+    if (chatInput) state.openrouter.chatModel = normalizeChatModel(chatInput.value);
+    if (voiceSel) {
+      state.openrouter.ttsVoice = voiceSel.value;
+      state.activeVoice = voiceSel.value;
+      if (activeKidId && state.kids[activeKidId]) {
+        state.kids[activeKidId].voice = voiceSel.value;
+      }
+    }
     if (limitInput) state.openrouter.dailyLimit = Math.max(50, Number(limitInput.value) || 300);
     saveState(state);
-    onStateUpdated();
+    if (syncParentView) onStateUpdated();
   }
 
   function render() {
@@ -490,15 +500,19 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
       `;
     } else if (tab === 'api') {
       const hasKey = !!state.openrouter.apiKey;
+      const curModel = normalizeChatModel(state.openrouter.chatModel);
+      const curVoice = (activeKidId && state.kids[activeKidId]?.voice) || state.openrouter.ttsVoice || 'coral';
+      const hasPresetModel = CHAT_MODEL_OPTIONS.some((m) => m.id === curModel);
+
       body = `
         <div style="padding:12px 16px; border-radius:12px; background:${hasKey ? 'var(--success-soft)' : 'var(--warn-soft)'}; border:1px solid ${hasKey ? 'var(--success-border)' : 'var(--warn-border)'}; font-size:0.88rem; margin-bottom:16px;">
           <strong>${
             hasKey
-              ? '✅ 家庭加密金鑰已解鎖並鎖定於此裝置（同時寫入 localStorage + IndexedDB + CacheStorage 三層保護）'
-              : '🔐 尚未解鎖金鑰：輸入家庭 4 位數密碼或貼上金鑰後將自動永久鎖定'
+              ? '✅ 家庭金鑰已安全綁定於此裝置，下次開啟不需重新輸入。'
+              : '🔐 尚未解鎖金鑰：輸入 4 位數家庭密碼後將自動保存於此裝置。'
           }</strong>
           <div style="margin-top:4px; color:var(--ink-secondary);">
-            內建 432 個三階單字、例句與 60 篇分級故事均已預載三款極速真人語音（0.05 秒發音、不耗額度）；OpenRouter 僅用於「AI 真實口說盲聽評分」與「AI 無限生成新 12 詞組／新故事」。
+            內建 432 個單字與 60 篇故事皆支援極速真人發音；雲端 AI 用於口說發音評分、生成新單字組與新故事。
           </div>
         </div>
 
@@ -509,14 +523,19 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
 
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px;">
           <div class="form-group">
-            <label>AI 口說盲聽評分＆新故事模型</label>
-            <input id="inp-chat" class="form-input" value="${state.openrouter.chatModel}" />
+            <label>AI 口說評分與出題模型</label>
+            <select id="inp-chat" class="form-select">
+              ${CHAT_MODEL_OPTIONS.map(
+                (m) => `<option value="${m.id}" ${curModel === m.id ? 'selected' : ''}>${m.label}</option>`
+              ).join('')}
+              ${!hasPresetModel ? `<option value="${curModel}" selected>${curModel}</option>` : ''}
+            </select>
           </div>
           <div class="form-group">
-            <label>預設朗讀老師聲線</label>
+            <label>朗讀老師聲線</label>
             <select id="sel-voice" class="form-select">
               ${VOICE_PROFILES.map(
-                (vp) => `<option value="${vp.id}" ${state.openrouter.ttsVoice === vp.id ? 'selected' : ''}>${vp.label}</option>`
+                (vp) => `<option value="${vp.id}" ${curVoice === vp.id ? 'selected' : ''}>${vp.label}</option>`
               ).join('')}
             </select>
           </div>
@@ -529,7 +548,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
         <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:4px;">
           <button class="btn btn-primary btn-sm" id="btn-save-api">儲存設定</button>
           <button class="btn btn-secondary btn-sm" id="btn-test-conn">測試 AI 連線</button>
-          <button class="btn btn-soft btn-sm" id="btn-test-voice">試聽極速真人語音</button>
+          <button class="btn btn-soft btn-sm" id="btn-test-voice">試聽真人語音</button>
         </div>
 
         ${statusMsg ? `<div style="margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--bg-page); border:1px solid var(--border); font-size:0.88rem; font-weight:600; color:var(--ink);">${statusMsg}</div>` : ''}
@@ -636,21 +655,21 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
       });
 
       modalDialog.querySelector('#btn-save-api')?.addEventListener('click', () => {
-        persistApiFieldsFromDom();
-        statusMsg = '✅ 設定已寫入三重永久儲存空間！';
+        persistApiFieldsFromDom(false);
+        statusMsg = '✅ 設定已自動保存！';
         onToast('設定已儲存');
         render();
       });
 
       modalDialog.querySelector('#btn-test-conn')?.addEventListener('click', async () => {
-        persistApiFieldsFromDom();
+        persistApiFieldsFromDom(false);
         const key = state.openrouter.apiKey;
         const model = state.openrouter.chatModel;
         statusMsg = '正在測試 OpenRouter 連線...';
         render();
         try {
-          const reply = await testOpenRouterConnection(key, model);
-          statusMsg = `✅ 連線成功並已自動存檔（模型回覆：${reply}）`;
+          const reply = await testOpenRouterConnection(key, model, state);
+          statusMsg = `✅ 連線成功（${reply}）`;
           playSfx('ok');
         } catch (err) {
           statusMsg = `❌ 連線失敗：${err.message}`;
@@ -659,13 +678,19 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
       });
 
       modalDialog.querySelector('#btn-test-voice')?.addEventListener('click', async () => {
-        persistApiFieldsFromDom();
+        // Never call renderApp() here because renderApp() calls stopSpeaking() and aborts playback!
+        persistApiFieldsFromDom(false);
         const vId = state.openrouter.ttsVoice || 'coral';
         const vp = VOICE_PROFILES.find((x) => x.id === vId) || VOICE_PROFILES[0];
+        statusMsg = `🔊 正在試聽 ${vp.label}...`;
+        render();
         const t0 = performance.now();
         const res = await speakText(vp.sample, { state, voice: vId, rate: 1.0 });
         const sec = ((performance.now() - t0) / 1000).toFixed(2);
-        statusMsg = `✅ 已播放 ${vp.label}（回應時間 ${sec} 秒，來源：${res.source}）`;
+        statusMsg =
+          res.source === 'aborted'
+            ? '試聽已切換中斷，請再點一次試聽。'
+            : `✅ 已播放 ${vp.label}（回應 ${sec} 秒）`;
         render();
       });
 

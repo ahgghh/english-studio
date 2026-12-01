@@ -4,6 +4,7 @@
 // - Can practice 6 words per round & immediately swap to the remaining 6 words of the 12-word batch!
 // =========================================================
 
+import { PHONEME_HINTS } from '../curriculum/phonics.js';
 import { getUnitWords } from '../curriculum/units.js';
 import { playSfx, prefetchTextAudio, speakText, triggerStarCelebration } from '../audio.js';
 import {
@@ -74,7 +75,7 @@ export function renderWordSpelling(
   let missedCurrent = false;
   let firstTryCount = 0;
   let missedWords = [];
-  let showHint = false;
+  let hintStage = 0; // 0 = hidden, 1 = useful phonics clue, 2 = reveal 1 letter
   let kbMode = level === 'lv1' ? 'guided' : kid.defaultKeyboard || 'qwerty';
   let guidedKeys = buildGuidedKeys(words[0].word);
   let finished = false;
@@ -95,12 +96,27 @@ export function renderWordSpelling(
     }, 220);
   }
 
+  function buildUsefulSpellingHint(item) {
+    const target = item.word.toLowerCase();
+    const chunks = Array.isArray(item.chunks) && item.chunks.length ? item.chunks : target.split('');
+    const keyChunk = chunks.find((c) => c.length >= 2 && PHONEME_HINTS[c]) || chunks.find((c) => PHONEME_HINTS[c]);
+    const shortCue = keyChunk
+      ? (PHONEME_HINTS[keyChunk].cue || '').split('：')[0]
+      : '';
+    const firstPart = chunks[0] && chunks[0].length === 2 ? `「${chunks[0]}」` : `「${target[0]}」`;
+    const lastCh = target[target.length - 1];
+    if (shortCue) {
+      return `開頭是 ${firstPart}、結尾是「${lastCh}」，裡面藏著 ${shortCue}！`;
+    }
+    return `開頭是 ${firstPart}、結尾是「${lastCh}」（共 ${target.length} 個字母），再點 0.5x 超慢速聽一次！`;
+  }
+
   function loadWord(newIdx) {
     idx = newIdx;
     typed = [];
     checkedState = null;
     missedCurrent = false;
-    showHint = false;
+    hintStage = 0;
     if (!Array.isArray(words[idx].chunks) || !words[idx].chunks.length) {
       words[idx].chunks = words[idx].word.split('');
     }
@@ -358,14 +374,21 @@ export function renderWordSpelling(
             }
           </div>
 
-          <div class="letter-boxes">${boxesHtml}</div>
+          <div class="letter-boxes ${target.length >= 8 ? 'compact' : ''}">${boxesHtml}</div>
 
           ${
-            showHint
-              ? `<div style="font-size:0.92rem; color:var(--primary); font-weight:700; background:var(--primary-soft); padding:8px 14px; border-radius:10px;">
-                   音素分段提示（共 ${item.chunks.length} 段）：${item.chunks.map((c) => `[ ${c.length} 字母 ]`).join(' ＋ ')}（開頭是 "${target[0]}"）
+            hintStage >= 1
+              ? `<div style="display:flex; flex-direction:column; gap:8px; align-items:center;">
+                   <div style="font-size:0.92rem; color:var(--primary); font-weight:700; background:var(--primary-soft); padding:9px 14px; border-radius:10px;">
+                     💡 拼字小提示：${buildUsefulSpellingHint(item)}
+                   </div>
+                   ${
+                     hintStage === 1 && typed.length < target.length
+                       ? `<button class="btn btn-secondary btn-sm" id="btn-fill-one-letter">還想不出來？幫我填下一個字母</button>`
+                       : ''
+                   }
                  </div>`
-              : `<button class="btn btn-secondary btn-sm" id="btn-show-hint">需要一點音素提示？</button>`
+              : `<button class="btn btn-secondary btn-sm" id="btn-show-hint">💡 看拼字小提示</button>`
           }
 
           ${
@@ -405,8 +428,25 @@ export function renderWordSpelling(
     container.querySelector('#btn-spell-sent-xslow')?.addEventListener('click', () => speakText(exText, { state, voice, rate: 0.5 }));
 
     container.querySelector('#btn-show-hint')?.addEventListener('click', () => {
-      showHint = true;
+      hintStage = 1;
       playSfx('tap');
+      render();
+    });
+
+    container.querySelector('#btn-fill-one-letter')?.addEventListener('click', () => {
+      hintStage = 2;
+      if (typed.length < target.length) {
+        // Fix any wrong prefix or fill the next correct letter!
+        const nextIdx = typed.findIndex((ch, i) => ch !== target[i]);
+        if (nextIdx !== -1) {
+          typed = typed.slice(0, nextIdx);
+        }
+        if (typed.length < target.length) {
+          typed.push(target[typed.length]);
+        }
+        checkedState = null;
+        playSfx('tap');
+      }
       render();
     });
 

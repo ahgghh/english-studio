@@ -438,7 +438,7 @@ export function renderSoundEar(
             if (!missedWords.includes(q.target)) missedWords.push(q.target);
             markWordTricky(state, kid.id, q.target, true);
             recordTrickyItem(state, kid.id, `聽辨：${q.target} vs ${picked}`, 1);
-            earMsg = `差一點點！剛剛聽到的是「${q.hint}」，再點 0.75x 慢速聽一次！`;
+            earMsg = `差一點點！再點 0.75x 慢速仔細聽「${q.focusSound}」的差別喔！`;
             playSfx('miss');
             speakText(q.target, { state, voice, rate: 0.75 });
           }

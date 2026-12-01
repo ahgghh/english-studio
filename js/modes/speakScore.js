@@ -242,11 +242,12 @@ export function renderSpeakScore(
     const hasOpenRouterKey = !!state.openrouter.apiKey;
 
     const engineBadge = hasOpenRouterKey
-      ? '🎙️ AI 雙階段盲聽音素檢測 ＋ 防大吼破音保護（誠實聽你的母音與尾音）'
-      : '🔐 請點上方「解鎖 AI」輸入 4 位數家庭密碼（每台 iPad 只需一次），即可啟用真實盲聽發音評分。';
+      ? '🎙️ 用平常說話的音量清楚唸出來，點畫面上的英文單字可看發音動作提示。'
+      : '🔐 請點上方「解鎖 AI」輸入 4 位數家庭密碼，即可啟用發音評分。';
 
     let resultHtml = '';
     if (lastResult) {
+      const isBlockedZero = lastResult.stars === 0;
       const panelCls = lastResult.stars >= 4 ? 'good' : lastResult.stars === 3 ? 'retry' : 'low';
       const diffHtml = (lastResult.wordResults || [])
         .map((w) => `<span class="diff-chip ${w.matched ? 'hit' : 'miss'}">${w.word}</span>`)
@@ -255,20 +256,26 @@ export function renderSpeakScore(
       resultHtml = `
         <div class="result-panel ${panelCls}">
           <div style="margin-bottom:6px;">${renderStarsHtml(lastResult.stars, 'lg')}</div>
-          <div style="font-weight:800; font-size:1.08rem;">本次得分：${lastResult.stars} / 5 顆星</div>
+          <div style="font-weight:800; font-size:1.08rem;">本次得分：${lastResult.stars} / 5 顆星${isBlockedZero ? '（需重新唸一次喔）' : ''}</div>
           <div class="word-diff-row">${diffHtml}</div>
           <div style="font-size:0.95rem; font-weight:600; color:var(--ink); margin-top:6px;">
             ${lastResult.feedbackZh}
           </div>
           <div style="font-size:0.84rem; color:var(--ink-secondary); margin-top:6px;">
-            系統盲聽結果：${lastResult.heardText ? `“${lastResult.heardText}”` : '（未收到清晰語音）'}
+            系統聽到：${lastResult.heardText ? `“${lastResult.heardText}”` : '（未收到清晰語音）'}
           </div>
           <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:14px;">
             ${lastRecordingUrl ? `<button class="btn btn-secondary btn-sm" id="btn-play-mine">重聽我的錄音</button>` : ''}
-            <button class="btn btn-soft btn-sm" id="btn-re-record">再唸一次衝 5★</button>
-            <button class="btn btn-primary btn-sm" id="btn-speak-next">
-              ${idx + 1 >= items.length ? '存入星星並看總成績 →' : '下一題 →'}
+            <button class="btn ${isBlockedZero ? 'btn-primary' : 'btn-soft'} btn-sm" id="btn-re-record">
+              ${isBlockedZero ? '🎙️ 用正常音量重新唸一次' : '再唸一次衝 5★'}
             </button>
+            ${
+              !isBlockedZero
+                ? `<button class="btn btn-primary btn-sm" id="btn-speak-next">
+                     ${idx + 1 >= items.length ? '存入星星並看總成績 →' : '下一題 →'}
+                   </button>`
+                : ''
+            }
           </div>
         </div>
       `;
@@ -291,8 +298,7 @@ export function renderSpeakScore(
         </div>
 
         <div class="cue-box">
-          <strong>${engineBadge}</strong><br />
-          <span style="font-size:0.86rem; color:var(--ink-secondary);">像平常說話一樣溫和清楚唸即可（對著平板大吼破音會被扣到 1★ 喔）；點畫面英文單字可看發音動作提示。</span>
+          <strong>${engineBadge}</strong>
         </div>
 
         <div class="parent-tip-strip"><strong>陪練提示</strong><span>先聽 1 次示範，請孩子用自然音量清楚唸出母音與尾音；若遇到紅框字可點開看嘴型提示再挑戰。</span></div>

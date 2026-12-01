@@ -5,7 +5,14 @@
 // 3. Lv.1 / Lv.2 / Lv.3 Adaptive Story & Practice Generators
 // =========================================================
 
-import { checkAndIncrementApiUsage, checkApiQuota, incrementApiUsage } from './storage.js';
+import {
+  checkAndIncrementApiUsage,
+  checkApiQuota,
+  DEFAULT_CHAT_MODEL,
+  incrementApiUsage,
+  normalizeChatModel,
+  saveState
+} from './storage.js';
 import { areWordsPhoneticMatch, autoChunkWord, diagnosePhoneticConfusion } from './curriculum/phonics.js';
 import { getUnitWords } from './curriculum/units.js';
 import { READING_GENRES } from './curriculum/readings.js';
@@ -13,6 +20,12 @@ import { READING_GENRES } from './curriculum/readings.js';
 export { READING_GENRES };
 
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
+const FALLBACK_CHAT_MODELS = [
+  'google/gemini-3.7-flash',
+  'google/gemini-3.6-flash',
+  'google/gemini-3.1-flash-lite',
+  'google/gemini-2.5-flash-lite'
+];
 
 function buildHeaders(apiKey) {
   return {
@@ -223,29 +236,88 @@ function createTimedSignal(parentSignal, timeoutMs) {
   };
 }
 
-export async function testOpenRouterConnection(apiKey, model = 'google/gemini-2.5-flash') {
-  if (!apiKey || !apiKey.trim()) throw new Error('請先填入或解鎖 OpenRouter API Key');
-  const timed = createTimedSignal(undefined, 9000);
-  try {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: buildHeaders(apiKey),
-      signal: timed.signal,
-      body: JSON.stringify({
-        model,
-        max_tokens: 16,
-        messages: [{ role: 'user', content: 'Reply "Connected" in one word.' }]
-      })
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `HTTP ${res.status}`);
+function isModelUnavailableError(status, msg = '') {
+  const low = String(msg || '').toLowerCase();
+  return (
+    status === 404 ||
+    status === 410 ||
+    low.includes('no longer available') ||
+    low.includes('no provider') ||
+    low.includes('not a valid model') ||
+    low.includes('does not exist')
+  );
+}
+
+async function postChatWithFallback({
+  state = null,
+  apiKey,
+  preferredModel,
+  payloadWithoutModel,
+  timeoutMs = 14000,
+  signal = undefined
+}) {
+  const primary = normalizeChatModel(preferredModel || state?.openrouter?.chatModel || DEFAULT_CHAT_MODEL);
+  const candidates = Array.from(new Set([primary, ...FALLBACK_CHAT_MODELS]));
+  let lastError = null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    const timed = createTimedSignal(signal, timeoutMs);
+    try {
+      const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: buildHeaders(apiKey),
+        signal: timed.signal,
+        body: JSON.stringify({ model, ...payloadWithoutModel })
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        // Auto-persist working model if we failed over from a retired one!
+        if (state?.openrouter && state.openrouter.chatModel !== model) {
+          state.openrouter.chatModel = model;
+          saveState(state);
+        }
+        return { data, model };
+      }
+
+      const errJson = await res.json().catch(() => ({}));
+      const msg = errJson?.error?.message || `HTTP ${res.status}`;
+      lastError = new Error(msg);
+      if (isModelUnavailableError(res.status, msg) && i + 1 < candidates.length) {
+        continue;
+      }
+      throw lastError;
+    } catch (e) {
+      if (e?.name === 'AbortError' && !timed.wasTimedOut()) {
+        throw e;
+      }
+      lastError = timed.wasTimedOut() ? new Error('連線逾時，請再試一次') : e;
+      if (i + 1 < candidates.length && isModelUnavailableError(0, e?.message)) {
+        continue;
+      }
+      throw lastError;
+    } finally {
+      timed.cleanup();
     }
-    const data = await res.json();
-    return data?.choices?.[0]?.message?.content?.trim() || 'Connected';
-  } finally {
-    timed.cleanup();
   }
+  throw lastError || new Error('無法連線至 AI 服務');
+}
+
+export async function testOpenRouterConnection(apiKey, model = DEFAULT_CHAT_MODEL, state = null) {
+  if (!apiKey || !apiKey.trim()) throw new Error('請先填入或解鎖 OpenRouter API Key');
+  const { data, model: usedModel } = await postChatWithFallback({
+    state,
+    apiKey,
+    preferredModel: model,
+    timeoutMs: 10000,
+    payloadWithoutModel: {
+      max_tokens: 16,
+      messages: [{ role: 'user', content: 'Reply "Connected" in one word.' }]
+    }
+  });
+  const reply = data?.choices?.[0]?.message?.content?.trim() || 'Connected';
+  return `${reply}（使用模型：${usedModel}）`;
 }
 
 function base64ToUint8Array(b64) {
@@ -332,7 +404,7 @@ export async function synthesizeSpeechOpenRouter({ state, text, voice = 'coral',
       headers: buildHeaders(cfg.apiKey),
       signal: timed.signal,
       body: JSON.stringify({
-        model: 'openai/gpt-audio-mini',
+        model: cfg.ttsModel || 'openai/gpt-audio',
         modalities: ['text', 'audio'],
         stream: true,
         temperature: 0,
@@ -435,10 +507,10 @@ export async function evaluateSpeechStrict({
   if (acousticMetrics) {
     if (acousticMetrics.isSilent) {
       return {
-        stars: 1,
+        stars: 0,
         heardText: '',
         wordResults: displayWords.map((w) => ({ word: w, matched: false })),
-        feedbackZh: '幾乎沒有收到聲音喔！請離 iPad 約一個拳頭距離，清楚唸出來再試一次。',
+        feedbackZh: '幾乎沒有收到聲音喔！請離平板約一個拳頭距離，清楚唸出來再試一次。',
         trickySound: '',
         acousticFlag: 'silent',
         source: 'acoustic-gate'
@@ -447,25 +519,24 @@ export async function evaluateSpeechStrict({
 
     if (acousticMetrics.isShouting) {
       return {
-        stars: 1,
+        stars: 0,
         heardText: '（音量過大破音）',
         wordResults: displayWords.map((w) => ({ word: w, matched: false })),
         feedbackZh:
-          '偵測到對著麥克風大吼爆音囉！大吼會把母音震糊掉拿不到高分，請用平常溫和清楚的聲音唸，電腦才聽得準喔！',
+          '偵測到對著麥克風大吼爆音囉！大吼本次為 0 顆星，請用平常溫和清楚的聲音重新唸一次喔！',
         trickySound: '',
         acousticFlag: 'shouting',
         source: 'acoustic-gate'
       };
     }
 
-    // Check if child only uttered one tiny burst for a multi-word sentence
     const minVoicedSec = expTokens.length >= 4 ? 0.55 : expTokens.length >= 2 ? 0.34 : 0.16;
     if (acousticMetrics.voicedDurationSec < minVoicedSec) {
       return {
-        stars: 1,
+        stars: 0,
         heardText: '（發聲時間過短）',
         wordResults: displayWords.map((w) => ({ word: w, matched: false })),
-        feedbackZh: `剛剛發出的聲音太短囉，請把「${expectedSentence}」每個字都完整唸出來！`,
+        feedbackZh: `剛剛發出的聲音太短囉，請把「${expectedSentence}」完整唸出來再試一次！`,
         trickySound: '',
         acousticFlag: 'too-short',
         source: 'acoustic-gate'
@@ -515,14 +586,14 @@ Return ONLY valid JSON:
   "clarity": 4
 }`;
 
-  const timed = createTimedSignal(signal, 10000);
   try {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: buildHeaders(cfg.apiKey),
-      signal: timed.signal,
-      body: JSON.stringify({
-        model: cfg.chatModel || 'google/gemini-2.5-flash',
+    const { data } = await postChatWithFallback({
+      state,
+      apiKey: cfg.apiKey,
+      preferredModel: cfg.chatModel,
+      timeoutMs: 12000,
+      signal,
+      payloadWithoutModel: {
         temperature: 0,
         messages: [
           {
@@ -536,15 +607,9 @@ Return ONLY valid JSON:
             ]
           }
         ]
-      })
+      }
     });
 
-    if (!res.ok) {
-      const errJson = await res.json().catch(() => ({}));
-      throw new Error(errJson?.error?.message || `HTTP ${res.status}`);
-    }
-
-    const data = await res.json();
     const parsed = parseJsonSafe(data?.choices?.[0]?.message?.content || '');
     if (!parsed) {
       throw new Error('評分回傳格式無法解析');
@@ -552,10 +617,10 @@ Return ONLY valid JSON:
 
     if (parsed.isShoutingOrNoise) {
       return {
-        stars: 1,
+        stars: 0,
         heardText: parsed.heardText || '（大吼或不清楚的聲音）',
         wordResults: displayWords.map((w) => ({ word: w, matched: false })),
-        feedbackZh: '聽起來太用力大吼或聲音糊在一起囉！請深呼吸、輕輕清楚唸出母音再試一次。',
+        feedbackZh: '聽起來太用力大吼或聲音糊在一起囉！本次為 0 顆星，請深呼吸用正常音量重唸一次。',
         trickySound: '',
         acousticFlag: 'shouting',
         source: 'blind-ai'
@@ -565,9 +630,9 @@ Return ONLY valid JSON:
     const clarity = Math.max(1, Math.min(5, Number(parsed.clarity) || 4));
     return evaluateTranscriptStrict(expectedSentence, parsed.heardText || '', { clarity });
   } catch (e) {
-    if (e?.name === 'AbortError' && !timed.wasTimedOut()) {
+    if (e?.name === 'AbortError') {
       return {
-        stars: 1,
+        stars: 0,
         heardText: '',
         wordResults: displayWords.map((w) => ({ word: w, matched: false })),
         feedbackZh: '已取消本次評分，可隨時重新錄音。',
@@ -577,17 +642,13 @@ Return ONLY valid JSON:
       };
     }
     return {
-      stars: 1,
+      stars: 0,
       heardText: '',
       wordResults: displayWords.map((w) => ({ word: w, matched: false })),
-      feedbackZh: timed.wasTimedOut()
-        ? '網路連線稍微塞車逾時了，請再點一下重新錄音評分喔！'
-        : `雲端評分連線異常（${e?.message || '請檢查網路'}），請再試一次。`,
+      feedbackZh: `雲端評分連線異常（${e?.message || '請檢查網路'}），請再試一次。`,
       trickySound: '',
       source: 'error'
     };
-  } finally {
-    timed.cleanup();
   }
 }
 
@@ -633,19 +694,17 @@ export async function generateFreshReading({
 - Naturally use at least 3-4 words from [${targetWords}].
 - Include 3 comprehension questions with 3 distinct options each.`;
 
-  const timed = createTimedSignal(undefined, 16000);
-  try {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: buildHeaders(cfg.apiKey),
-      signal: timed.signal,
-      body: JSON.stringify({
-        model: cfg.chatModel || 'google/gemini-2.5-flash',
-        temperature: 0.82,
-        messages: [
-          {
-            role: 'user',
-            content: `Create ${genre.prompt}.
+  const { data } = await postChatWithFallback({
+    state,
+    apiKey: cfg.apiKey,
+    preferredModel: cfg.chatModel,
+    timeoutMs: 18000,
+    payloadWithoutModel: {
+      temperature: 0.82,
+      messages: [
+        {
+          role: 'user',
+          content: `Create ${genre.prompt}.
 ${levelSpec}
 
 Return ONLY valid JSON:
@@ -670,30 +729,21 @@ Return ONLY valid JSON:
     {"q": "Question 3?", "qZh": "繁體中文題目 3？", "options": ["Option A", "Option B", "Option C"], "answer": "Option C"}
   ]
 }`
-          }
-        ]
-      })
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `HTTP ${res.status}`);
+        }
+      ]
     }
+  });
 
-    const data = await res.json();
-    const parsed = parseJsonSafe(data?.choices?.[0]?.message?.content || '');
-    if (!parsed || !Array.isArray(parsed.lines) || !Array.isArray(parsed.questions)) {
-      throw new Error('AI 回傳格式不完整，請再點一次重試。');
-    }
-    parsed.id = `ai-${level}-${genre.id}-${Date.now()}`;
-    parsed.unitId = unit ? unit.id : parsed.unitId || 'u01-ae';
-    parsed.level = level;
-    parsed.genreId = genre.id;
-    parsed.topicTag = genre.label;
-    return parsed;
-  } finally {
-    timed.cleanup();
+  const parsed = parseJsonSafe(data?.choices?.[0]?.message?.content || '');
+  if (!parsed || !Array.isArray(parsed.lines) || !Array.isArray(parsed.questions)) {
+    throw new Error('AI 回傳格式不完整，請再點一次重試。');
   }
+  parsed.id = `ai-${level}-${genre.id}-${Date.now()}`;
+  parsed.unitId = unit ? unit.id : parsed.unitId || 'u01-ae';
+  parsed.level = level;
+  parsed.genreId = genre.id;
+  parsed.topicTag = genre.label;
+  return parsed;
 }
 
 // V4 Header 12-Word Batch Generator (Strictly 12 brand-new words matching Unit phonics + Level!)
@@ -721,19 +771,17 @@ export async function generateUnitWordBatch({ state, unit, level = 'lv1', exclud
 - Each word MUST have an engaging 8-to-12-word example sentence.
 - Create 5 speaking prompts: 1 three-word group ("wordA, wordB, wordC") + 4 natural 8-12 word sentences.`;
 
-  const timed = createTimedSignal(undefined, 18000);
-  try {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: buildHeaders(cfg.apiKey),
-      signal: timed.signal,
-      body: JSON.stringify({
-        model: cfg.chatModel || 'google/gemini-2.5-flash',
-        temperature: 0.85,
-        messages: [
-          {
-            role: 'user',
-            content: `You are designing a BRAND-NEW 12-word vocabulary & phonics pack for "${unit.title}" (${unit.subtitle}).
+  const { data } = await postChatWithFallback({
+    state,
+    apiKey: cfg.apiKey,
+    preferredModel: cfg.chatModel,
+    timeoutMs: 20000,
+    payloadWithoutModel: {
+      temperature: 0.85,
+      messages: [
+        {
+          role: 'user',
+          content: `You are designing a BRAND-NEW 12-word vocabulary & phonics pack for "${unit.title}" (${unit.subtitle}).
 ${levelGuide}
 
 CRITICAL ANTI-REPEAT RULE:
@@ -754,21 +802,15 @@ Return ONLY valid JSON:
     {"text": "set up camp", "zh": "搭好營地", "focus": ["camp"]}
   ]
 }`
-          }
-        ]
-      })
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `HTTP ${res.status}`);
+        }
+      ]
     }
+  });
 
-    const data = await res.json();
-    const parsed = parseJsonSafe(data?.choices?.[0]?.message?.content || '');
-    if (!parsed || !Array.isArray(parsed.words) || parsed.words.length < 6) {
-      throw new Error('AI 單字生成數量不足，請再點一次重試。');
-    }
+  const parsed = parseJsonSafe(data?.choices?.[0]?.message?.content || '');
+  if (!parsed || !Array.isArray(parsed.words) || parsed.words.length < 6) {
+    throw new Error('AI 單字生成數量不足，請再點一次重試。');
+  }
 
     // Sanitize & normalize words (ensure clean chunks, no duplicates)
     const seen = new Set();
@@ -852,9 +894,6 @@ Return ONLY valid JSON:
       earPairs: cleanEarPairs.slice(0, 6),
       speakItems: cleanSpeak
     };
-  } finally {
-    timed.cleanup();
-  }
 }
 
 export async function generateFreshPracticeSet({ state, unit, level = 'lv1', excludeWords = [] }) {

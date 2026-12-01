@@ -1011,6 +1011,12 @@ body.hide-coplay .parent-tip-strip {
   color: var(--ink);
 }
 
+.letter-boxes.compact .letter-box {
+  width: 44px;
+  height: 54px;
+  font-size: 1.55rem;
+}
+
 .letter-box.cursor {
   border-color: var(--primary);
   background: var(--bg-surface);
