@@ -575,7 +575,8 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
         <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:4px;">
           <button class="btn btn-primary btn-sm" id="btn-save-api">儲存設定</button>
           <button class="btn btn-secondary btn-sm" id="btn-test-conn">測試 AI 連線</button>
-          <button class="btn btn-soft btn-sm" id="btn-test-voice">試聽真人語音</button>
+          <button class="btn btn-soft btn-sm" id="btn-test-voice">試聽離線老師語音</button>
+          <button class="btn btn-secondary btn-sm" id="btn-test-live-tts">測試 AI 即時語音引擎</button>
         </div>
 
         ${statusMsg ? `<div style="margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--bg-page); border:1px solid var(--border); font-size:0.88rem; font-weight:600; color:var(--ink);">${statusMsg}</div>` : ''}
@@ -614,7 +615,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
             </span>
           </div>
           <p style="font-size:0.84rem; color:var(--ink-secondary); margin:0 0 12px;">
-            使用您自己的私人 GitHub Gist 分檔同步（Sean 與 Kadrian 各自獨立檔案，兩台 iPad 同時練習也不會互相覆蓋）。Token 僅存在家中平板本機，絕不上傳公開程式碼。
+            <strong>小孩的 iPad 完全不需要登入 GitHub！</strong>您只要在<strong>爸媽自己的電腦或手機</strong>打開本網站建立一次並取得配對碼，再透過 AirDrop／訊息把同一串配對碼貼進兩台小孩的 iPad 即可永久自動同步（Sean 與 Kadrian 分檔同步，絕不互蓋）。
           </p>
 
           ${
@@ -622,13 +623,13 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
               ? `
                 <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
                   <button class="btn btn-primary btn-sm" id="btn-sync-now" ${syncBusy ? 'disabled' : ''}>🔄 立即雙向同步</button>
-                  <button class="btn btn-soft btn-sm" id="btn-copy-pair">📋 產生配對碼給另一台 iPad</button>
+                  <button class="btn btn-soft btn-sm" id="btn-copy-pair">📋 產生配對碼給其他裝置</button>
                   <button class="btn btn-secondary btn-sm" id="btn-sync-disconnect">中斷此裝置同步</button>
                 </div>
                 ${
                   shownPairingCode
                     ? `<div style="padding:10px 12px; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border-strong); font-size:0.82rem; word-break:break-all; margin-top:8px;">
-                         <div style="font-weight:700; margin-bottom:4px;">請複製以下配對碼到另一台 iPad 的「設定 → 裝置與同步」貼上即可（含金鑰請勿外流）：</div>
+                         <div style="font-weight:700; margin-bottom:4px;">請複製以下配對碼到小孩的 iPad「設定 → 裝置與同步」直接貼上即可（免登 GitHub）：</div>
                          <code style="font-family:monospace;">${shownPairingCode}</code>
                        </div>`
                     : ''
@@ -636,21 +637,21 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
               `
               : `
                 <div style="padding:12px; border-radius:12px; background:var(--bg-surface); border:1px solid var(--border); margin-bottom:10px;">
-                  <strong style="font-size:0.88rem;">第 1 台 iPad：建立家庭雲端金庫</strong>
-                  <div style="font-size:0.81rem; color:var(--ink-secondary); margin:4px 0 8px;">
-                    ① 點此開啟 <a href="https://github.com/settings/tokens/new?scopes=gist&description=EverydayEnglishStudioSync" target="_blank" rel="noopener" style="color:var(--primary); font-weight:700; text-decoration:underline;">GitHub Token 產生頁</a>（已預勾只開 <code>gist</code> 單一權限）→ 產生後複製 Token 貼到下方：
-                  </div>
-                  <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                    <input id="inp-gh-token" type="password" class="form-input" style="flex:1; min-width:200px; padding:8px 10px; font-size:0.86rem;" placeholder="貼上 ghp_... Token" autocomplete="off" />
-                    <button class="btn btn-primary btn-sm" id="btn-create-sync" ${syncBusy ? 'disabled' : ''}>一鍵建立並啟用同步</button>
+                  <strong style="font-size:0.88rem;">📱 小孩的 iPad 直接用這裡：貼上配對碼連線（免登 GitHub！）</strong>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                    <input id="inp-pair-code" type="text" class="form-input" style="flex:1; min-width:200px; padding:8px 10px; font-size:0.86rem;" placeholder="貼上爸媽產生的 EESYNC1-... 配對碼" autocomplete="off" />
+                    <button class="btn btn-primary btn-sm" id="btn-connect-pair" ${syncBusy ? 'disabled' : ''}>一鍵連線同步</button>
                   </div>
                 </div>
 
                 <div style="padding:12px; border-radius:12px; background:var(--bg-surface); border:1px solid var(--border);">
-                  <strong style="font-size:0.88rem;">第 2 台 iPad：直接貼上配對碼連線</strong>
-                  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-                    <input id="inp-pair-code" type="text" class="form-input" style="flex:1; min-width:200px; padding:8px 10px; font-size:0.86rem;" placeholder="貼上 EESYNC1-... 配對碼" autocomplete="off" />
-                    <button class="btn btn-soft btn-sm" id="btn-connect-pair" ${syncBusy ? 'disabled' : ''}>連線同步</button>
+                  <strong style="font-size:0.88rem;">💻 爸媽的電腦／手機（只需建立一次產生配對碼）</strong>
+                  <div style="font-size:0.81rem; color:var(--ink-secondary); margin:4px 0 8px;">
+                    在爸媽裝置點此開啟 <a href="https://github.com/settings/tokens/new?scopes=gist&description=EverydayEnglishStudioSync" target="_blank" rel="noopener" style="color:var(--primary); font-weight:700; text-decoration:underline;">GitHub Token 產生頁</a>（已預勾只開 <code>gist</code> 單一權限）→ 產生後複製 Token 貼到下方：
+                  </div>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <input id="inp-gh-token" type="password" class="form-input" style="flex:1; min-width:200px; padding:8px 10px; font-size:0.86rem;" placeholder="貼上 ghp_... Token" autocomplete="off" />
+                    <button class="btn btn-soft btn-sm" id="btn-create-sync" ${syncBusy ? 'disabled' : ''}>建立雲端並產生配對碼</button>
                   </div>
                 </div>
               `
@@ -762,7 +763,6 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
       });
 
       modalDialog.querySelector('#btn-test-voice')?.addEventListener('click', async () => {
-        // Never call renderApp() here because renderApp() calls stopSpeaking() and aborts playback!
         persistApiFieldsFromDom(false);
         const vId = state.openrouter.ttsVoice || 'coral';
         const vp = VOICE_PROFILES.find((x) => x.id === vId) || VOICE_PROFILES[0];
@@ -771,10 +771,36 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
         const t0 = performance.now();
         const res = await speakText(vp.sample, { state, voice: vId, rate: 1.0 });
         const sec = ((performance.now() - t0) / 1000).toFixed(2);
+        const srcLabel =
+          res.source === 'static-mp3'
+            ? '離線真人 MP3'
+            : res.source === 'openrouter-tts'
+            ? `雲端專用語音 ${res.model || ''}`
+            : res.source === 'cache'
+            ? '本機快取'
+            : `裝置語音（${res.error || '離線'}）`;
         statusMsg =
           res.source === 'aborted'
             ? '試聽已切換中斷，請再點一次試聽。'
-            : `✅ 已播放 ${vp.label}（回應 ${sec} 秒）`;
+            : `✅ 已播放 ${vp.label}（${srcLabel}・${sec} 秒）`;
+        render();
+      });
+
+      modalDialog.querySelector('#btn-test-live-tts')?.addEventListener('click', async () => {
+        persistApiFieldsFromDom(false);
+        const vId = state.openrouter.ttsVoice || 'coral';
+        const vp = VOICE_PROFILES.find((x) => x.id === vId) || VOICE_PROFILES[0];
+        statusMsg = `🔊 正在測試雲端即時語音引擎（${state.openrouter.ttsModel}）...`;
+        render();
+        const t0 = performance.now();
+        const res = await speakText('The ring has white ice.', { state, voice: vId, rate: 1.0, skipCache: true });
+        const sec = ((performance.now() - t0) / 1000).toFixed(2);
+        statusMsg =
+          res.source === 'openrouter-tts'
+            ? `✅ 雲端專用語音成功播放！（${res.model}・${vp.name}・${sec} 秒）`
+            : res.source === 'aborted'
+            ? '試聽已中斷，請再點一次。'
+            : `⚠️ 雲端語音未成功（${res.error || '請確認 API Key 與網路'}），已暫用裝置語音。`;
         render();
       });
 

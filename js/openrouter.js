@@ -347,8 +347,8 @@ export async function testOpenRouterConnection(apiKey, model = DEFAULT_CHAT_MODE
   return `${reply}（使用模型：${usedModel}）`;
 }
 
-export function isValidMp3Bytes(u8) {
-  if (!u8 || u8.length < 400) return false;
+export function hasMp3Header(u8) {
+  if (!u8 || u8.length < 3) return false;
   // ID3 tag header ("ID3")
   if (u8[0] === 0x49 && u8[1] === 0x44 && u8[2] === 0x33) return true;
   // Raw MPEG audio frame sync (0xFF 0xE0..0xFF) within first 16 bytes
@@ -357,6 +357,10 @@ export function isValidMp3Bytes(u8) {
     if (u8[i] === 0xff && (u8[i + 1] & 0xe0) === 0xe0) return true;
   }
   return false;
+}
+
+export function isValidMp3Bytes(u8) {
+  return Boolean(u8 && u8.length >= 400 && hasMp3Header(u8));
 }
 
 export async function synthesizeSpeechOpenRouter({ state, text, voice = 'coral', signal = undefined }) {

@@ -15,7 +15,7 @@ import {
 } from './storage.js';
 import { STATIC_AUDIO_HASHES, STATIC_AUDIO_VOICES } from './curriculum/audioManifest.js';
 import { hashAudioText } from './vault.js';
-import { isValidMp3Bytes, synthesizeSpeechOpenRouter } from './openrouter.js';
+import { hasMp3Header, synthesizeSpeechOpenRouter } from './openrouter.js';
 
 let audioCtx = null;
 let sharedAudioEl = null;
@@ -243,12 +243,26 @@ function revokeCurrentBlobUrl() {
   }
 }
 
-async function isValidAudioBlob(blob) {
+async function readBlobHeadBytes(blob, len = 16) {
+  const slice = blob.slice(0, len);
+  if (typeof slice.arrayBuffer === 'function') {
+    return new Uint8Array(await slice.arrayBuffer());
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result));
+    reader.onerror = () => reject(reader.error || new Error('FileReader error'));
+    reader.readAsArrayBuffer(slice);
+  });
+}
+
+export async function isValidAudioBlob(blob) {
   if (!blob || blob.size < 400) return false;
   try {
-    const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
-    // Valid MP3
-    if (isValidMp3Bytes(head)) return true;
+    const head = await readBlobHeadBytes(blob, 16);
+    if (!head || head.length < 4) return false;
+    // Valid MP3 header (checks 16-byte head only; full blob size already verified >= 400 above!)
+    if (hasMp3Header(head)) return true;
     // Valid RIFF/WAVE
     if (head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46) return true;
     // Valid OggS

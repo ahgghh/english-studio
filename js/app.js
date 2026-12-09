@@ -1369,8 +1369,8 @@ if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) {
     .catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     try {
-      if (!sessionStorage.getItem('ees_sw_reloaded_v5')) {
-        sessionStorage.setItem('ees_sw_reloaded_v5', '1');
+      if (!sessionStorage.getItem('ees_sw_reloaded_v501')) {
+        sessionStorage.setItem('ees_sw_reloaded_v501', '1');
         window.location.reload();
       }
     } catch {}
