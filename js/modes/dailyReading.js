@@ -1,7 +1,8 @@
 // =========================================================
-// Standalone Reading Studio Reader V4 ("分級故事與小百科")
-// - Strict Lv.1 / Lv.2 / Lv.3 separation: switching level IMMEDIATELY swaps passages & order!
-// - Zero [LV2]-before-[LV1] jumble; AI story generator locks 100% to active level + genre!
+// Standalone Reading Studio Reader V5 ("分級故事與小百科")
+// - In-place playback highlight (ZERO full-page DOM flicker during reading!)
+// - Inline voice switcher, quiz question audio, AI story single-delete & built-in-first ordering
+// - Progress-Delta Star System v2 settlement
 // =========================================================
 
 import {
@@ -17,12 +18,19 @@ import {
   playSfx,
   prebakeAudioBatch,
   prefetchTextAudio,
+  primeAudioForSequence,
   setLivePlaybackRate,
   speakText,
   stopSpeaking,
   triggerStarCelebration
 } from '../audio.js';
-import { recordReadingScore, saveAiReading, saveState } from '../storage.js';
+import {
+  deleteAiReading,
+  recordReadingScore,
+  saveAiReading,
+  saveState,
+  VOICE_PROFILES
+} from '../storage.js';
 import { accuracyToStars } from './soundEar.js';
 
 const READING_LEVEL_TABS = [
@@ -56,11 +64,12 @@ export function renderDailyReading(
     renderStarsHtml,
     onWordTap,
     onFinishReading,
+    onVoiceChanged,
     onBackToShelf,
     onToast
   }
 ) {
-  const voice = kid.voice || 'coral';
+  const getVoice = () => kid.voice || 'coral';
 
   let activeLevel =
     initialReading?.level ||
@@ -82,11 +91,12 @@ export function renderDailyReading(
   let answers = {};
   let submitted = false;
   let earnedStars = 0;
-  let lastVaultReceipt = null;
+  let lastScoreResult = null;
 
+  // Built-in verified readings appear first; saved AI stories follow clearly labeled
   function getCombinedPool() {
     const saved = Array.isArray(kid.savedAiReadings) ? kid.savedAiReadings : [];
-    const pool = [...saved, ...READINGS];
+    const pool = [...READINGS, ...saved];
     if (unitFilter && unitFilter !== 'all') {
       const unitMatches = pool.filter((r) => r.unitId === unitFilter);
       if (unitMatches.length) return unitMatches;
@@ -94,7 +104,6 @@ export function renderDailyReading(
     return pool;
   }
 
-  // Strictly match BOTH activeLevel and genreId (never mixes levels!)
   function passagesInCurrentBucket(lvl = activeLevel, gId = activeGenreId) {
     return getCombinedPool()
       .filter((p) => (p.level || 'lv2') === lvl && (p.genreId || 'daily') === gId)
@@ -110,18 +119,32 @@ export function renderDailyReading(
     return list[0];
   }
 
-  // Ensure initial activePassageId matches activeLevel + activeGenreId
   if (!activePassageId) {
     const startList = passagesInCurrentBucket(activeLevel, activeGenreId);
     if (startList.length) {
       activePassageId = startList[0].id;
     } else {
-      // Pick first genre that has a passage at activeLevel
       const fallbackGenre = READING_GENRES.find((g) => passagesInCurrentBucket(activeLevel, g.id).length > 0);
       if (fallbackGenre) {
         activeGenreId = fallbackGenre.id;
         activePassageId = passagesInCurrentBucket(activeLevel, activeGenreId)[0]?.id || null;
       }
+    }
+  }
+
+  // Lightweight in-place DOM highlight update (zero DOM rebuild, zero scroll jump!)
+  function syncPlaybackUi() {
+    if (!document.body.contains(container)) return;
+    container.querySelectorAll('.passage-line').forEach((row, idx) => {
+      row.classList.toggle('is-speaking', idx === playingLineIdx);
+    });
+    container.querySelectorAll('[data-play-line]').forEach((btn) => {
+      const li = Number(btn.dataset.playLine);
+      btn.textContent = playingLineIdx === li ? '🔊 朗讀中' : '🔊 聽這句';
+    });
+    const playAllBtn = container.querySelector('#btn-play-all');
+    if (playAllBtn) {
+      playAllBtn.textContent = isPlayingAll ? '⏹ 停止朗讀' : `▶ 朗讀整篇 (${readSpeed}x)`;
     }
   }
 
@@ -136,13 +159,15 @@ export function renderDailyReading(
       prefetchAbort = null;
     }
     stopSpeaking();
+    syncPlaybackUi();
   }
 
   function warmPassageAudio(p) {
     if (!p || !p.lines?.length) return;
     setTimeout(() => {
       if (document.body.contains(container) && currentPassage()?.id === p.id) {
-        p.lines.forEach((ln) => prefetchTextAudio(ln.en, { state, voice }).catch(() => {}));
+        const v = getVoice();
+        p.lines.forEach((ln) => prefetchTextAudio(ln.en, { state, voice: v }).catch(() => {}));
       }
     }, 150);
   }
@@ -151,7 +176,7 @@ export function renderDailyReading(
     answers = {};
     submitted = false;
     earnedStars = 0;
-    lastVaultReceipt = null;
+    lastScoreResult = null;
     showZh = false;
   }
 
@@ -160,7 +185,8 @@ export function renderDailyReading(
     stopPassagePlayback();
     activeLevel = nextLvl;
     kid.readingLevel = nextLvl;
-    saveState(state);
+    kid.updatedAt = Date.now();
+    saveState(state, { changedKidId: kid.id });
     playSfx('tap');
 
     let list = passagesInCurrentBucket(activeLevel, activeGenreId);
@@ -202,6 +228,7 @@ export function renderDailyReading(
     const p = currentPassage();
     const activeGenreObj = READING_GENRES.find((g) => g.id === activeGenreId) || READING_GENRES[0];
     const lvlShort = LEVEL_BADGES[activeLevel] || 'Lv.1 入門';
+    const curVoice = getVoice();
 
     const levelTabsHtml = READING_LEVEL_TABS.map((lt) => {
       const cnt = READING_GENRES.reduce((acc, g) => acc + passagesInCurrentBucket(lt.id, g.id).length, 0);
@@ -218,6 +245,12 @@ export function renderDailyReading(
       </button>`;
     }).join('');
 
+    const voiceTabsHtml = VOICE_PROFILES.map(
+      (vp) => `<button class="seg-tab ${curVoice === vp.id ? 'active' : ''}" data-reading-voice="${vp.id}" style="padding:5px 10px; font-size:0.82rem;">
+        ${vp.shortLabel}
+      </button>`
+    ).join('');
+
     let mainBodyHtml = '';
 
     if (!p) {
@@ -226,7 +259,7 @@ export function renderDailyReading(
           <span class="reading-tag fact">${lvlShort}・${activeGenreObj.label}</span>
           <h3 style="margin:4px 0 0; font-size:1.25rem;">此分類尚無「${lvlShort}・${activeGenreObj.label}」故事</h3>
           <p style="margin:0; max-width:480px; color:var(--ink-secondary); font-size:0.95rem;">
-            點下方按鈕，AI 會嚴格依照 <strong>${lvlShort}</strong> 的句子長度，寫一篇全新「${activeGenreObj.label}」並預先錄好真人語音！
+            點下方按鈕，AI 會嚴格依照 <strong>${lvlShort}</strong> 的句子長度，寫一篇全新「${activeGenreObj.label}」並預先備妥真人語音！
           </p>
           <button class="btn btn-primary" id="btn-gen-current-genre" ${isGenerating ? 'disabled' : ''}>
             ${isGenerating ? generatingStepLabel || 'AI 正在創作中...' : `✨ 用 AI 新寫一篇「${lvlShort}・${activeGenreObj.label}」`}
@@ -237,16 +270,20 @@ export function renderDailyReading(
       const allAnswered = p.questions.every((_, qi) => answers[qi] !== undefined);
       const pLvlBadge = LEVEL_BADGES[p.level || activeLevel] || lvlShort;
       const linkedUnit = p.unitId ? getUnitById(p.unitId) : null;
+      const isAiStory = String(p.id || '').startsWith('ai-');
 
+      let builtInIdx = 0;
       const subPillsHtml =
         genreList.length > 1
           ? `<div class="reading-sub-pills">
                ${genreList
-                 .map((item, idx) => {
+                 .map((item) => {
                    const st = kid.readingScores?.[item.id] || 0;
                    const isAi = String(item.id || '').startsWith('ai-');
+                   if (!isAi) builtInIdx += 1;
+                   const prefix = isAi ? '✨ ' : `第 ${builtInIdx} 篇：`;
                    return `<button class="btn ${item.id === p.id ? 'btn-primary' : 'btn-secondary'} btn-sm" data-pick-pid="${item.id}">
-                     ${isAi ? '✨ ' : `第 ${idx + 1} 篇：`}${item.titleZh.slice(0, 12)}${item.titleZh.length > 12 ? '…' : ''}${st ? ` (${st}★)` : ''}
+                     ${prefix}${item.titleZh.slice(0, 12)}${item.titleZh.length > 12 ? '…' : ''}${st ? ` (${st}★)` : ''}
                    </button>`;
                  })
                  .join('')}
@@ -280,9 +317,14 @@ export function renderDailyReading(
           const picked = answers[qi];
           return `
             <div style="padding:14px 16px; border-radius:14px; background:var(--bg-page); border:1px solid var(--border);">
-              <div style="font-family:var(--font-en); font-weight:700; font-size:1.02rem;">${qi + 1}. ${q.q}</div>
-              <div style="font-size:0.88rem; color:var(--ink-secondary); margin:2px 0 10px;">${q.qZh}</div>
-              <div style="display:flex; flex-direction:column; gap:8px;">
+              <div class="quiz-q-head">
+                <div>
+                  <div style="font-family:var(--font-en); font-weight:700; font-size:1.02rem;">${qi + 1}. ${q.q}</div>
+                  <div style="font-size:0.88rem; color:var(--ink-secondary); margin:2px 0 0;">${q.qZh}</div>
+                </div>
+                <button class="btn btn-secondary btn-sm btn-quiz-play" data-play-q="${qi}" title="聽題目發音">🔊 聽題目</button>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
                 ${q.options
                   .map((opt) => {
                     let cls = '';
@@ -303,6 +345,33 @@ export function renderDailyReading(
         })
         .join('');
 
+      let vaultBannerHtml = '';
+      if (submitted && lastScoreResult) {
+        const vr = lastScoreResult.vaultReceipt;
+        if (lastScoreResult.status === 'earned' && vr) {
+          vaultBannerHtml = `
+            <div class="vault-receipt-banner" style="margin:10px auto 4px;">
+              <span class="vault-receipt-icon">★</span>
+              <div style="text-align:left;">
+                <strong>+${vr.deposited} 顆星已存入「${kid.name} 的星星時光金庫」！${
+                  lastScoreResult.prevBest > 0 ? `（進步 ${lastScoreResult.prevBest}★ → ${lastScoreResult.best}★）` : ''
+                }</strong>
+                <div style="font-size:0.8rem; color:var(--ink-secondary);">歷史總累積：${vr.lifetime} ★</div>
+              </div>
+            </div>`;
+        } else if (lastScoreResult.status === 'repeat') {
+          vaultBannerHtml = `
+            <div style="margin:10px auto 4px; padding:10px 14px; border-radius:12px; background:var(--bg-page); border:1px solid var(--border); font-size:0.88rem; color:var(--ink-secondary);">
+              這篇故事你已經拿過最高 <strong>${lastScoreResult.best} ★</strong> 囉！這次是非常棒的實力複習，換下一篇新故事或讓 AI 寫一篇新故事就能繼續收集新星星！
+            </div>`;
+        } else if (lastScoreResult.status === 'zero') {
+          vaultBannerHtml = `
+            <div style="margin:10px auto 4px; padding:10px 14px; border-radius:12px; background:var(--warn-soft); border:1px solid var(--warn-border); font-size:0.88rem; color:var(--ink);">
+              這次還沒答對喔，先點上方「▶ 朗讀整篇」再聽一次故事，再重新挑戰拿星星吧！
+            </div>`;
+        }
+      }
+
       mainBodyHtml = `
         <div class="card reading-article">
           ${subPillsHtml}
@@ -310,6 +379,7 @@ export function renderDailyReading(
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="reading-tag fact">${getGenreLabel(p.genreId || activeGenreId)}</span>
               <span class="reading-tag level-pill-${activeLevel}">${pLvlBadge}</span>
+              ${isAiStory ? `<span class="reading-tag">✨ AI 收藏</span>` : ''}
               ${linkedUnit ? `<span class="reading-tag">呼應 ${linkedUnit.code}</span>` : ''}
               <div>
                 <div style="font-weight:800; font-size:1.12rem;">${p.titleZh}</div>
@@ -328,39 +398,39 @@ export function renderDailyReading(
               <button class="btn btn-soft btn-sm" id="btn-gen-current-genre" ${isGenerating ? 'disabled' : ''}>
                 ${isGenerating ? generatingStepLabel || 'AI 撰寫中...' : `✨ AI 新寫一篇（${lvlShort}）`}
               </button>
+              ${
+                isAiStory
+                  ? `<button class="btn btn-secondary btn-sm btn-del-ai" id="btn-del-ai-story" title="刪除這篇 AI 收藏故事">🗑 刪除</button>`
+                  : ''
+              }
             </div>
           </div>
 
-          <div style="font-size:0.86rem; color:var(--ink-muted);">
-            點擊文章裡任何英文單字可聽秒發音並展開自然發音拆解；朗讀中途可隨時切換 1.0x / 0.75x / 0.5x。
+          <div class="reading-voice-bar">
+            <span style="font-size:0.84rem; color:var(--ink-muted);">
+              點任何單字可聽發音並看拆解；朗讀途中可隨時切換語速或老師聲線：
+            </span>
+            <div class="segmented-tabs" style="padding:3px;">
+              ${voiceTabsHtml}
+            </div>
           </div>
 
           ${linesHtml}
 
           <div class="quiz-block">
-            <h3 style="margin:0; font-size:1.06rem;">讀完／聽完理解測驗（3 題）</h3>
+            <h3 style="margin:0; font-size:1.06rem;">讀完／聽完理解測驗（${p.questions.length} 題）</h3>
             ${quizHtml}
             ${
               !submitted
                 ? `<div>
-                     <button class="btn btn-primary" id="btn-submit-quiz" ${allAnswered ? '' : 'disabled'}>送出測驗並存入星星</button>
+                     <button class="btn btn-primary" id="btn-submit-quiz" ${allAnswered ? '' : 'disabled'}>送出測驗並記錄星星</button>
                    </div>`
-                : `<div class="result-panel ${earnedStars >= 4 ? 'good' : earnedStars === 3 ? 'retry' : 'low'}">
+                : `<div class="result-panel ${earnedStars >= 4 ? 'good' : earnedStars >= 2 ? 'retry' : 'low'}">
                      <div>${renderStarsHtml(earnedStars, 'lg')}</div>
                      <div style="font-weight:800; font-size:1.06rem; margin-top:4px;">
                        本次理解測驗獲得 ${earnedStars} / 5 顆星
                      </div>
-                     ${
-                       lastVaultReceipt
-                         ? `<div class="vault-receipt-banner" style="margin:10px auto 4px;">
-                              <span class="vault-receipt-icon">★</span>
-                              <div style="text-align:left;">
-                                <strong>+${lastVaultReceipt.deposited} 顆星已存入「${kid.name} 的星星時光金庫」！</strong>
-                                <div style="font-size:0.8rem; color:var(--ink-secondary);">歷史總累積：${lastVaultReceipt.lifetime} ★</div>
-                              </div>
-                            </div>`
-                         : ''
-                     }
+                     ${vaultBannerHtml}
                      <div style="display:flex; gap:10px; justify-content:center; margin-top:12px; flex-wrap:wrap;">
                        <button class="btn btn-secondary btn-sm" id="btn-retry-quiz">重做一次</button>
                        ${
@@ -430,6 +500,26 @@ export function renderDailyReading(
       btn.addEventListener('click', () => switchPassage(btn.dataset.pickPid));
     });
 
+    container.querySelectorAll('[data-reading-voice]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextVoice = btn.dataset.readingVoice;
+        if (nextVoice === kid.voice) return;
+        stopPassagePlayback();
+        kid.voice = nextVoice;
+        state.activeVoice = nextVoice;
+        kid.updatedAt = Date.now();
+        saveState(state, { changedKidId: kid.id });
+        const vp = VOICE_PROFILES.find((v) => v.id === nextVoice) || VOICE_PROFILES[0];
+        speakText(vp.sample, { state, voice: nextVoice, rate: 1.0 });
+        if (onVoiceChanged) onVoiceChanged();
+        if (onToast) onToast(`發音老師已切換為：${vp.label}`);
+        container.querySelectorAll('[data-reading-voice]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.readingVoice === nextVoice);
+        });
+        warmPassageAudio(currentPassage());
+      });
+    });
+
     const generateForActiveBucket = async () => {
       if (isGenerating) return;
       if (!state.openrouter.apiKey) {
@@ -447,18 +537,22 @@ export function renderDailyReading(
           genreId: activeGenreId,
           level: activeLevel
         });
-        generatingStepLabel = '預錄全篇真人語音中...';
+        generatingStepLabel = '正在用專用語音引擎預錄全篇...';
         render();
-        await prebakeAudioBatch(
+        const bakeRes = await prebakeAudioBatch(
           newPassage.lines.map((l) => l.en),
-          { state, voice, timeoutMs: 8000 }
+          { state, voice: getVoice(), timeoutMs: 18000 }
         );
         saveAiReading(state, kid.id, newPassage);
         isGenerating = false;
         generatingStepLabel = '';
         switchPassage(newPassage.id);
         playSfx('ok');
-        onToast(`已生成並備妥真人語音：${newPassage.titleZh}`);
+        const audioMsg =
+          bakeRes.ready === bakeRes.total
+            ? `已生成並備妥全部真人語音：${newPassage.titleZh}`
+            : `已生成新故事：${newPassage.titleZh}（點擊句子會自動即時合成語音）`;
+        onToast(audioMsg);
       } catch (err) {
         isGenerating = false;
         generatingStepLabel = '';
@@ -472,6 +566,18 @@ export function renderDailyReading(
 
     if (!p) return;
 
+    container.querySelector('#btn-del-ai-story')?.addEventListener('click', () => {
+      if (!confirm(`確定要刪除這篇 AI 故事「${p.titleZh}」嗎？`)) return;
+      stopPassagePlayback();
+      deleteAiReading(state, kid.id, p.id);
+      const remaining = passagesInCurrentBucket(activeLevel, activeGenreId);
+      activePassageId = remaining[0]?.id || null;
+      resetQuizState();
+      playSfx('tap');
+      if (onToast) onToast(`已刪除故事：${p.titleZh}`);
+      render();
+    });
+
     container.querySelectorAll('[data-xray]').forEach((el) => {
       el.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -484,7 +590,10 @@ export function renderDailyReading(
         readSpeed = Number(btn.dataset.readSpeed) || 1.0;
         playSfx('tap');
         setLivePlaybackRate(readSpeed);
-        render();
+        container.querySelectorAll('[data-read-speed]').forEach((b) => {
+          b.classList.toggle('active', Number(b.dataset.readSpeed) === readSpeed);
+        });
+        syncPlaybackUi();
       });
     });
 
@@ -493,28 +602,43 @@ export function renderDailyReading(
         const li = Number(btn.dataset.playLine);
         const line = p.lines[li];
         if (!line) return;
+        primeAudioForSequence();
         stopPassagePlayback();
         const myRun = playAllRunId;
         playingLineIdx = li;
-        render();
-        await speakText(line.en, { state, voice, rate: readSpeed });
+        syncPlaybackUi();
+        const res = await speakText(line.en, { state, voice: getVoice(), rate: readSpeed });
+        if (res?.source === 'browser' && res?.error && onToast) {
+          onToast(`雲端語音暫時連線異常（${res.error}），已暫用裝置語音朗讀`);
+        }
         if (myRun === playAllRunId && document.body.contains(container)) {
           playingLineIdx = -1;
-          render();
+          syncPlaybackUi();
         }
+      });
+    });
+
+    container.querySelectorAll('[data-play-q]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const qi = Number(btn.dataset.playQ);
+        const q = p.questions[qi];
+        if (!q?.q) return;
+        stopPassagePlayback();
+        speakText(q.q, { state, voice: getVoice(), rate: readSpeed });
       });
     });
 
     container.querySelector('#btn-play-all')?.addEventListener('click', async () => {
       if (isPlayingAll) {
         stopPassagePlayback();
-        render();
         return;
       }
+      primeAudioForSequence();
       stopPassagePlayback();
       const myRun = playAllRunId;
       isPlayingAll = true;
-      render();
+      syncPlaybackUi();
 
       prefetchAbort = new AbortController();
       const pfSignal = prefetchAbort.signal;
@@ -522,18 +646,18 @@ export function renderDailyReading(
       for (let i = 0; i < p.lines.length; i++) {
         if (myRun !== playAllRunId || !document.body.contains(container)) break;
         playingLineIdx = i;
-        render();
+        syncPlaybackUi();
         if (i + 1 < p.lines.length) {
-          prefetchTextAudio(p.lines[i + 1].en, { state, voice, signal: pfSignal }).catch(() => {});
+          prefetchTextAudio(p.lines[i + 1].en, { state, voice: getVoice(), signal: pfSignal }).catch(() => {});
         }
-        const res = await speakText(p.lines[i].en, { state, voice, rate: readSpeed });
+        const res = await speakText(p.lines[i].en, { state, voice: getVoice(), rate: readSpeed });
         if (res?.source === 'aborted' || myRun !== playAllRunId) break;
       }
 
       if (myRun === playAllRunId && document.body.contains(container)) {
         isPlayingAll = false;
         playingLineIdx = -1;
-        render();
+        syncPlaybackUi();
       }
     });
 
@@ -570,22 +694,32 @@ export function renderDailyReading(
         level: p.level || activeLevel,
         titleZh: p.titleZh
       });
-      lastVaultReceipt = res.vaultReceipt;
-      playSfx(res.vaultReceipt?.newlyUnlocked?.length ? 'milestone' : earnedStars === 5 ? 'star5' : 'vault');
+      lastScoreResult = res;
+      if (earnedStars === 0) {
+        playSfx('miss');
+      } else {
+        playSfx(res.vaultReceipt?.newlyUnlocked?.length ? 'milestone' : earnedStars === 5 ? 'star5' : 'vault');
+      }
       onFinishReading();
       render();
-      triggerStarCelebration({ stars: earnedStars, vaultReceipt: res.vaultReceipt });
+      if (res.delta > 0) {
+        triggerStarCelebration({ stars: earnedStars, vaultReceipt: res.vaultReceipt });
+      }
     });
 
     container.querySelector('#btn-retry-quiz')?.addEventListener('click', () => {
       answers = {};
       submitted = false;
       earnedStars = 0;
-      lastVaultReceipt = null;
+      lastScoreResult = null;
       render();
     });
   }
 
   render();
   warmPassageAudio(currentPassage());
+
+  return function cleanup() {
+    stopPassagePlayback();
+  };
 }

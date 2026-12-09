@@ -10317,7 +10317,7 @@ export const UNITS = [
             "chunks": [
               "k",
               "a",
-              "ng",
+              "n",
               "g",
               "a",
               "r",

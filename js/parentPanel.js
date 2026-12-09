@@ -19,13 +19,25 @@ import {
   getUnitAllLevelsSummary,
   importVaultCode,
   normalizeChatModel,
+  normalizeTtsModel,
   redeemStarWish,
   resetAllProgress,
   resetKidProgress,
   saveState,
+  TTS_MODEL_OPTIONS,
   VAULT_MILESTONES,
   VOICE_PROFILES
 } from './storage.js';
+import {
+  connectWithPairingCode,
+  createFamilySyncGist,
+  disconnectCloudSync,
+  encodeSyncPairingCode,
+  isCloudSyncReady,
+  pullCloudSync,
+  pushAllKidsToCloud,
+  pushKidToCloud
+} from './cloudSync.js';
 import { hashPinSimple, unlockBuiltInVault } from './vault.js';
 import { playSfx, speakText, triggerStarCelebration } from './audio.js';
 
@@ -412,6 +424,9 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
   let viewKidId = activeKidId || 'sean';
   let cacheCount = 0;
   let statusMsg = '';
+  let syncStatusMsg = '';
+  let syncBusy = false;
+  let shownPairingCode = '';
 
   getAudioCacheCount().then((c) => {
     cacheCount = c;
@@ -426,19 +441,22 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
   function persistApiFieldsFromDom(syncParentView = false) {
     const keyInput = modalDialog.querySelector('#inp-key');
     const chatInput = modalDialog.querySelector('#inp-chat');
+    const ttsInput = modalDialog.querySelector('#sel-tts-model');
     const voiceSel = modalDialog.querySelector('#sel-voice');
     const limitInput = modalDialog.querySelector('#inp-limit');
     if (keyInput) state.openrouter.apiKey = keyInput.value.trim();
     if (chatInput) state.openrouter.chatModel = normalizeChatModel(chatInput.value);
+    if (ttsInput) state.openrouter.ttsModel = normalizeTtsModel(ttsInput.value);
     if (voiceSel) {
       state.openrouter.ttsVoice = voiceSel.value;
       state.activeVoice = voiceSel.value;
       if (activeKidId && state.kids[activeKidId]) {
         state.kids[activeKidId].voice = voiceSel.value;
+        state.kids[activeKidId].updatedAt = Date.now();
       }
     }
     if (limitInput) state.openrouter.dailyLimit = Math.max(50, Number(limitInput.value) || 300);
-    saveState(state);
+    saveState(state, { changedKidId: activeKidId || null });
     if (syncParentView) onStateUpdated();
   }
 
@@ -501,6 +519,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
     } else if (tab === 'api') {
       const hasKey = !!state.openrouter.apiKey;
       const curModel = normalizeChatModel(state.openrouter.chatModel);
+      const curTtsModel = normalizeTtsModel(state.openrouter.ttsModel);
       const curVoice = (activeKidId && state.kids[activeKidId]?.voice) || state.openrouter.ttsVoice || 'coral';
       const hasPresetModel = CHAT_MODEL_OPTIONS.some((m) => m.id === curModel);
 
@@ -512,7 +531,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
               : '🔐 尚未解鎖金鑰：輸入 4 位數家庭密碼後將自動保存於此裝置。'
           }</strong>
           <div style="margin-top:4px; color:var(--ink-secondary);">
-            內建 432 個單字與 60 篇故事皆支援極速真人發音；雲端 AI 用於口說發音評分、生成新單字組與新故事。
+            內建 432 個單字與 60 篇故事皆使用離線真人 MP3；AI 新故事與新單字全面採用 OpenRouter 專用語音合成（自動備援，絕不亂回話）。
           </div>
         </div>
 
@@ -521,7 +540,15 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
           <input id="inp-key" type="password" class="form-input" value="${state.openrouter.apiKey || ''}" placeholder="已由家庭密碼保護解鎖" autocomplete="off" />
         </div>
 
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+          <div class="form-group">
+            <label>即時 AI 語音引擎（AI 故事與新單字朗讀）</label>
+            <select id="sel-tts-model" class="form-select">
+              ${TTS_MODEL_OPTIONS.map(
+                (m) => `<option value="${m.id}" ${curTtsModel === m.id ? 'selected' : ''}>${m.label}</option>`
+              ).join('')}
+            </select>
+          </div>
           <div class="form-group">
             <label>AI 口說評分與出題模型</label>
             <select id="inp-chat" class="form-select">
@@ -555,7 +582,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
 
         <div style="margin-top:18px; padding:12px 14px; border-radius:10px; background:var(--bg-page); border:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
           <span style="font-size:0.86rem; color:var(--ink-secondary);">
-            今日 AI 呼叫：${state.openrouter.usageCount} / ${state.openrouter.dailyLimit} 次｜AI 新故事音檔快取：${cacheCount} 筆
+            今日 AI 呼叫：${state.openrouter.usageCount} / ${state.openrouter.dailyLimit} 次｜AI 語音快取：${cacheCount} 筆
           </span>
           <div style="display:flex; gap:8px;">
             <button class="btn btn-secondary btn-sm" id="btn-reset-usage">重設今日計數</button>
@@ -564,6 +591,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
         </div>
       `;
     } else if (tab === 'ipads') {
+      const syncOn = isCloudSyncReady(state);
       body = `
         <div class="form-group">
           <label>這台 iPad 啟動時的預設學習者</label>
@@ -578,10 +606,66 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
 
         <hr style="border:none; border-top:1px solid var(--border); margin:20px 0;" />
 
+        <div class="sync-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <strong style="font-size:0.98rem;">☁️ 雙 iPad 雲端自動同步（Sean / Kadrian 跨機即時同步）</strong>
+            <span style="font-size:0.82rem; font-weight:700; color:${syncOn ? 'var(--success)' : 'var(--ink-muted)'};">
+              ${syncOn ? `✅ 已連線${state.cloudSync.lastSyncAt ? `・上次同步 ${state.cloudSync.lastSyncAt}` : ''}` : '尚未啟用'}
+            </span>
+          </div>
+          <p style="font-size:0.84rem; color:var(--ink-secondary); margin:0 0 12px;">
+            使用您自己的私人 GitHub Gist 分檔同步（Sean 與 Kadrian 各自獨立檔案，兩台 iPad 同時練習也不會互相覆蓋）。Token 僅存在家中平板本機，絕不上傳公開程式碼。
+          </p>
+
+          ${
+            syncOn
+              ? `
+                <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+                  <button class="btn btn-primary btn-sm" id="btn-sync-now" ${syncBusy ? 'disabled' : ''}>🔄 立即雙向同步</button>
+                  <button class="btn btn-soft btn-sm" id="btn-copy-pair">📋 產生配對碼給另一台 iPad</button>
+                  <button class="btn btn-secondary btn-sm" id="btn-sync-disconnect">中斷此裝置同步</button>
+                </div>
+                ${
+                  shownPairingCode
+                    ? `<div style="padding:10px 12px; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border-strong); font-size:0.82rem; word-break:break-all; margin-top:8px;">
+                         <div style="font-weight:700; margin-bottom:4px;">請複製以下配對碼到另一台 iPad 的「設定 → 裝置與同步」貼上即可（含金鑰請勿外流）：</div>
+                         <code style="font-family:monospace;">${shownPairingCode}</code>
+                       </div>`
+                    : ''
+                }
+              `
+              : `
+                <div style="padding:12px; border-radius:12px; background:var(--bg-surface); border:1px solid var(--border); margin-bottom:10px;">
+                  <strong style="font-size:0.88rem;">第 1 台 iPad：建立家庭雲端金庫</strong>
+                  <div style="font-size:0.81rem; color:var(--ink-secondary); margin:4px 0 8px;">
+                    ① 點此開啟 <a href="https://github.com/settings/tokens/new?scopes=gist&description=EverydayEnglishStudioSync" target="_blank" rel="noopener" style="color:var(--primary); font-weight:700; text-decoration:underline;">GitHub Token 產生頁</a>（已預勾只開 <code>gist</code> 單一權限）→ 產生後複製 Token 貼到下方：
+                  </div>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <input id="inp-gh-token" type="password" class="form-input" style="flex:1; min-width:200px; padding:8px 10px; font-size:0.86rem;" placeholder="貼上 ghp_... Token" autocomplete="off" />
+                    <button class="btn btn-primary btn-sm" id="btn-create-sync" ${syncBusy ? 'disabled' : ''}>一鍵建立並啟用同步</button>
+                  </div>
+                </div>
+
+                <div style="padding:12px; border-radius:12px; background:var(--bg-surface); border:1px solid var(--border);">
+                  <strong style="font-size:0.88rem;">第 2 台 iPad：直接貼上配對碼連線</strong>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                    <input id="inp-pair-code" type="text" class="form-input" style="flex:1; min-width:200px; padding:8px 10px; font-size:0.86rem;" placeholder="貼上 EESYNC1-... 配對碼" autocomplete="off" />
+                    <button class="btn btn-soft btn-sm" id="btn-connect-pair" ${syncBusy ? 'disabled' : ''}>連線同步</button>
+                  </div>
+                </div>
+              `
+          }
+          ${
+            syncStatusMsg
+              ? `<div style="margin-top:10px; padding:8px 12px; border-radius:8px; background:var(--bg-surface); border:1px solid var(--border); font-size:0.84rem; font-weight:600;">${syncStatusMsg}</div>`
+              : ''
+          }
+        </div>
+
         <div style="padding:16px; border-radius:12px; background:var(--bg-page); border:1px solid var(--border); margin-bottom:16px;">
           <strong style="font-size:0.95rem;">完整備份與還原（含星星時光金庫存摺）</strong>
           <p style="font-size:0.84rem; color:var(--ink-secondary); margin:6px 0 12px;">
-            匯出成 JSON 備份檔（自動隱藏 API Key），換平板時可完整還原所有金庫紀錄與 AI 收藏故事。
+            匯出成 JSON 備份檔（自動隱藏 API Key 與同步 Token），換平板時可完整還原所有金庫紀錄與 AI 收藏故事。
           </p>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
             <button class="btn btn-secondary btn-sm" id="btn-export">匯出完整備份（JSON）</button>
@@ -648,7 +732,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
       });
     } else if (tab === 'api') {
       // Auto-save immediately on any input/change so closing the modal never loses edits!
-      ['#inp-key', '#inp-chat', '#sel-voice', '#inp-limit'].forEach((sel) => {
+      ['#inp-key', '#inp-chat', '#sel-tts-model', '#sel-voice', '#inp-limit'].forEach((sel) => {
         modalDialog.querySelector(sel)?.addEventListener('change', () => {
           persistApiFieldsFromDom();
         });
@@ -710,9 +794,92 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
     } else if (tab === 'ipads') {
       modalDialog.querySelector('#btn-save-device')?.addEventListener('click', () => {
         state.deviceDefaultKid = modalDialog.querySelector('#sel-default-kid').value || null;
-        saveState(state);
+        saveState(state, { skipSync: true });
         onStateUpdated();
         onToast('此 iPad 預設設定已儲存');
+      });
+
+      modalDialog.querySelector('#btn-create-sync')?.addEventListener('click', async () => {
+        const token = modalDialog.querySelector('#inp-gh-token')?.value.trim();
+        if (!token) {
+          syncStatusMsg = '請先貼上 GitHub Token（只勾選 gist 權限）';
+          render();
+          return;
+        }
+        syncBusy = true;
+        syncStatusMsg = '正在建立家庭雲端同步金庫...';
+        render();
+        try {
+          const { pairingCode } = await createFamilySyncGist(state, token);
+          shownPairingCode = pairingCode;
+          syncStatusMsg = '✅ 已建立並啟用雲端同步！請把下方配對碼複製到另一台 iPad。';
+          playSfx('ok');
+          if (onToast) onToast('雙 iPad 雲端同步已啟用！');
+        } catch (err) {
+          syncStatusMsg = `❌ ${err.message}`;
+        } finally {
+          syncBusy = false;
+          render();
+        }
+      });
+
+      modalDialog.querySelector('#btn-connect-pair')?.addEventListener('click', async () => {
+        const code = modalDialog.querySelector('#inp-pair-code')?.value.trim();
+        if (!code) {
+          syncStatusMsg = '請先貼上配對碼（EESYNC1-...）';
+          render();
+          return;
+        }
+        syncBusy = true;
+        syncStatusMsg = '正在連線並同步兩位孩子的最新進度...';
+        render();
+        try {
+          await connectWithPairingCode(state, code);
+          syncStatusMsg = '✅ 已成功連線並同步兩位孩子的最新星星與故事！';
+          playSfx('ok');
+          onStateUpdated();
+          if (onToast) onToast('已完成跨 iPad 同步連線！');
+        } catch (err) {
+          syncStatusMsg = `❌ ${err.message}`;
+        } finally {
+          syncBusy = false;
+          render();
+        }
+      });
+
+      modalDialog.querySelector('#btn-sync-now')?.addEventListener('click', async () => {
+        syncBusy = true;
+        syncStatusMsg = '正在雙向同步中...';
+        render();
+        try {
+          const res = await pullCloudSync(state, { force: true });
+          await pushAllKidsToCloud(state);
+          syncStatusMsg = res.error ? `⚠️ ${res.error}` : '✅ 已完成雙向同步！';
+          if (!res.error) {
+            playSfx('ok');
+            onStateUpdated();
+          }
+        } finally {
+          syncBusy = false;
+          render();
+        }
+      });
+
+      modalDialog.querySelector('#btn-copy-pair')?.addEventListener('click', () => {
+        shownPairingCode = encodeSyncPairingCode(state.cloudSync.token, state.cloudSync.gistId);
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(shownPairingCode).catch(() => {});
+        }
+        syncStatusMsg = '📋 已產生配對碼並複製到剪貼簿，可直接傳給另一台 iPad 貼上！';
+        render();
+      });
+
+      modalDialog.querySelector('#btn-sync-disconnect')?.addEventListener('click', () => {
+        if (!confirm('確定要中斷這台 iPad 的雲端同步嗎？（本機資料不會遺失）')) return;
+        disconnectCloudSync(state);
+        shownPairingCode = '';
+        syncStatusMsg = '已中斷此裝置的雲端同步。';
+        render();
       });
 
       const getResetOpts = () => ({
@@ -727,6 +894,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
           : '確定要重設 Sean 的當期單元星數嗎？（Sean 的「星星時光金庫」歷史存款會 100% 保留！）';
         if (!confirm(msg)) return;
         resetKidProgress(state, 'sean', opts);
+        if (isCloudSyncReady(state)) pushKidToCloud(state, 'sean').catch(() => {});
         onStateUpdated();
         playSfx('ok');
         onToast(opts.resetVault ? 'Sean 的當期進度與金庫已全部歸零' : 'Sean 當期進度已歸零（金庫星數已完整保留！）');
@@ -740,6 +908,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
           : '確定要重設 Kadrian 的當期單元星數嗎？（Kadrian 的「星星時光金庫」歷史存款會 100% 保留！）';
         if (!confirm(msg)) return;
         resetKidProgress(state, 'kadrian', opts);
+        if (isCloudSyncReady(state)) pushKidToCloud(state, 'kadrian').catch(() => {});
         onStateUpdated();
         playSfx('ok');
         onToast(opts.resetVault ? 'Kadrian 的當期進度與金庫已全部歸零' : 'Kadrian 當期進度已歸零（金庫星數已完整保留！）');
@@ -753,6 +922,7 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
           : '確定要將兩位孩子的當期單元地圖歸零嗎？（兩人的「星星時光金庫」歷史存款與 API Key 都會完整保留！）';
         if (!confirm(msg)) return;
         resetAllProgress(state, opts);
+        if (isCloudSyncReady(state)) pushAllKidsToCloud(state).catch(() => {});
         onStateUpdated();
         playSfx('ok');
         onToast(opts.resetVault ? '全部進度與金庫已歸零' : '當期單元進度已歸零（金庫存款完整保留！）');
@@ -760,13 +930,17 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
       });
 
       modalDialog.querySelector('#btn-export')?.addEventListener('click', () => {
-        const safeCopy = { ...state, openrouter: { ...state.openrouter, apiKey: '' } };
+        const safeCopy = {
+          ...state,
+          openrouter: { ...state.openrouter, apiKey: '' },
+          cloudSync: { ...(state.cloudSync || {}), token: '' }
+        };
         const blob = new Blob([JSON.stringify(safeCopy, null, 2)], { type: 'application/json' });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = `english-studio-v3-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.download = `english-studio-v5-backup-${new Date().toISOString().slice(0, 10)}.json`;
         a.click();
-        onToast('備份檔已匯出（含時光金庫紀錄）');
+        onToast('備份檔已匯出（已自動隱藏金鑰與同步 Token）');
       });
 
       modalDialog.querySelector('#inp-import')?.addEventListener('change', (e) => {
@@ -778,8 +952,10 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
             const imported = JSON.parse(reader.result);
             if (!imported?.kids?.sean || !imported?.kids?.kadrian) throw new Error('備份檔格式不符');
             const keepKey = state.openrouter.apiKey;
+            const keepSync = state.cloudSync;
             Object.assign(state, imported);
             if (keepKey) state.openrouter.apiKey = keepKey;
+            if (keepSync?.token) state.cloudSync = keepSync;
             saveState(state);
             onStateUpdated();
             onToast('學習紀錄與星星時光金庫已還原');
@@ -795,4 +971,5 @@ export function openSettingsModal({ state, activeKidId, modalBackdrop, modalDial
 
   modalBackdrop.classList.remove('hidden');
   render();
+  return close;
 }

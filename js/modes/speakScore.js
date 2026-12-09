@@ -1,16 +1,19 @@
 // =========================================================
-// Module 3: Speak & Score V4 (100% Synced with Unit Level + Active 12-Word Batch)
-// - Anti-Shouting Gate + True Blind AI Phonetic Scoring + Freeze-Proof Recorder
-// - Grand Finale of the 3-Step Unit Loop (offers direct Lv.2 / Lv.3 level-up!)
+// Module 3: Speak & Score V5 (Synced with Unit Level + Active 12-Word Batch)
+// - Separates network errors (direct re-submit without re-recording) from shout/silent 0★
+// - Overlap-free recording playback + strict mic hardware cleanup on unmount
+// - Progress-Delta Star System v2 + Unit+Level Mastery Bonus (+2★)
 // =========================================================
 
 import { getUnitSpeakItems } from '../curriculum/units.js';
 import { evaluateSpeechStrict } from '../openrouter.js';
 import {
+  playRecordingBlobUrl,
   playSfx,
   prefetchTextAudio,
   speakText,
   startMicRecording,
+  stopSpeaking,
   triggerStarCelebration
 } from '../audio.js';
 import {
@@ -49,9 +52,10 @@ export function renderSpeakScore(
     onToast
   }
 ) {
-  const voice = kid.voice || 'coral';
+  const getVoice = () => kid.voice || 'coral';
   const items = activePack?.speakItems?.length ? activePack.speakItems : getUnitSpeakItems(unit, level);
   const batchLabel = activePack?.batchLabel || '課本標準 12 字';
+  const batchId = activePack?.batchId || 'builtin';
   const bestStarsPerItem = new Array(items.length).fill(0);
 
   let idx = 0;
@@ -60,17 +64,71 @@ export function renderSpeakScore(
   let liveClipWarning = false;
   let activeRecorder = null;
   let evalAbortCtrl = null;
-  let lastRecordingUrl = null;
+  let lastRecPayload = null; // { base64, metrics, objectUrl }
   let lastResult = null;
   let finished = false;
   let finalScore = null;
+  let introTimer = null;
 
   function revokeRecordingUrl() {
-    if (lastRecordingUrl) {
+    if (lastRecPayload?.objectUrl) {
       try {
-        URL.revokeObjectURL(lastRecordingUrl);
+        URL.revokeObjectURL(lastRecPayload.objectUrl);
       } catch {}
-      lastRecordingUrl = null;
+    }
+    lastRecPayload = null;
+  }
+
+  async function runEvaluationOnPayload(item, payload) {
+    isEvaluating = true;
+    evalAbortCtrl = new AbortController();
+    render();
+
+    try {
+      const res = await evaluateSpeechStrict({
+        state,
+        expectedSentence: item.text,
+        audioBase64: payload?.base64 || '',
+        acousticMetrics: payload?.metrics || null,
+        signal: evalAbortCtrl.signal
+      });
+
+      if (!document.body.contains(container) || res?.aborted) return;
+
+      lastResult = res;
+      if (!res.isNetworkError && typeof res.stars === 'number') {
+        bestStarsPerItem[idx] = Math.max(bestStarsPerItem[idx], res.stars);
+
+        (res.wordResults || []).forEach((wr) => {
+          const cleanW = String(wr.word || '').toLowerCase().replace(/[^a-z]/g, '');
+          if (!cleanW) return;
+          if (wr.matched) {
+            markWordHeard(state, kid.id, cleanW);
+            markWordTricky(state, kid.id, cleanW, false);
+          } else {
+            markWordTricky(state, kid.id, cleanW, true);
+          }
+        });
+
+        if (res.stars === 5) {
+          playSfx('star5');
+        } else if (res.stars >= 3) {
+          playSfx('ok');
+        } else {
+          playSfx('miss');
+          if (res.trickySound) recordTrickyItem(state, kid.id, res.trickySound, 1);
+          else if (item.focus?.[0]) recordTrickyItem(state, kid.id, `口說：${item.focus[0]}`, 1);
+        }
+      } else if (res.isNetworkError) {
+        playSfx('miss');
+      }
+    } catch (err) {
+      if (onToast) onToast(`評分提示：${err?.message || '請再試一次'}`);
+    } finally {
+      isRecording = false;
+      isEvaluating = false;
+      evalAbortCtrl = null;
+      if (document.body.contains(container)) render();
     }
   }
 
@@ -87,7 +145,6 @@ export function renderSpeakScore(
     isRecording = false;
     isEvaluating = true;
     liveClipWarning = false;
-    evalAbortCtrl = new AbortController();
     render();
 
     try {
@@ -95,52 +152,21 @@ export function renderSpeakScore(
         recorderToStop.stop(),
         new Promise((resolve) => setTimeout(() => resolve(null), 1500))
       ]);
-
       if (!document.body.contains(container)) return;
 
       revokeRecordingUrl();
-      if (rec?.objectUrl) lastRecordingUrl = rec.objectUrl;
-
-      const res = await evaluateSpeechStrict({
-        state,
-        expectedSentence: item.text,
-        audioBase64: rec?.base64 || '',
-        acousticMetrics: rec?.metrics || null,
-        signal: evalAbortCtrl.signal
-      });
-
-      if (!document.body.contains(container) || res?.aborted) return;
-
-      lastResult = res;
-      bestStarsPerItem[idx] = Math.max(bestStarsPerItem[idx], res.stars);
-
-      // Update heard & tricky word indicators on the Unit 12-Word Wall
-      (res.wordResults || []).forEach((wr) => {
-        const cleanW = String(wr.word || '').toLowerCase().replace(/[^a-z]/g, '');
-        if (!cleanW) return;
-        if (wr.matched) {
-          markWordHeard(state, kid.id, cleanW);
-          markWordTricky(state, kid.id, cleanW, false);
-        } else {
-          markWordTricky(state, kid.id, cleanW, true);
-        }
-      });
-
-      if (res.stars === 5) {
-        playSfx('star5');
-      } else if (res.stars >= 3) {
-        playSfx('ok');
-      } else {
-        playSfx('miss');
-        if (res.trickySound) recordTrickyItem(state, kid.id, res.trickySound, 1);
-        else if (item.focus?.[0]) recordTrickyItem(state, kid.id, `口說：${item.focus[0]}`, 1);
+      if (rec) {
+        lastRecPayload = {
+          base64: rec.base64 || '',
+          metrics: rec.metrics || null,
+          objectUrl: rec.objectUrl || null
+        };
       }
+      await runEvaluationOnPayload(item, lastRecPayload);
     } catch (err) {
-      if (onToast) onToast(`評分提示：${err?.message || '請再試一次'}`);
-    } finally {
       isRecording = false;
       isEvaluating = false;
-      evalAbortCtrl = null;
+      if (onToast) onToast(`錄音提示：${err?.message || '請再試一次'}`);
       if (document.body.contains(container)) render();
     }
   }
@@ -150,11 +176,45 @@ export function renderSpeakScore(
 
     if (finished && finalScore) {
       const receipt = finalScore.vaultReceipt;
+      const mb = finalScore.masteryBonus;
       const avg = (
         bestStarsPerItem.reduce((a, b) => a + b, 0) / Math.max(1, items.length)
       ).toFixed(1);
       const nextLevelId = level === 'lv1' ? 'lv2' : level === 'lv2' ? 'lv3' : null;
       const nextLevelLabel = nextLevelId === 'lv2' ? 'Lv.2 進階詞組' : 'Lv.3 挑戰詞組';
+
+      let statusBanner = '';
+      if (finalScore.status === 'earned' && receipt) {
+        statusBanner = `
+          <div class="vault-receipt-banner">
+            <span class="vault-receipt-icon">★</span>
+            <div>
+              <strong>+${receipt.deposited} 顆星已存入「${kid.name} 的星星時光金庫」！${
+                finalScore.prevBest > 0 ? `（進步 ${finalScore.prevBest}★ → ${finalScore.best}★）` : ''
+              }</strong>
+              <div style="font-size:0.82rem; color:var(--ink-secondary);">歷史總累積：${receipt.lifetime} ★${
+                receipt.newlyUnlocked?.length
+                  ? ` ｜ 🎉 解鎖新紀念章：【${receipt.newlyUnlocked.map((m) => m.title).join('、')}】`
+                  : ''
+              }</div>
+            </div>
+          </div>`;
+      } else if (finalScore.status === 'repeat') {
+        statusBanner = `
+          <div class="result-panel good" style="background:var(--bg-page); border-color:var(--border);">
+            這關你已經拿過最高 <strong>${finalScore.best} ★</strong> 囉！這次開口練習超紮實；想賺新星星可以挑戰下一階或換 AI 新詞組！
+          </div>`;
+      }
+
+      const masteryBanner = mb
+        ? `<div class="mastery-bonus-banner">
+             <span>🏅</span>
+             <div>
+               <strong>解鎖「${mb.label}」！額外獎勵 +${mb.stars} ★ 已存入時光金庫！</strong>
+               <div style="font-size:0.8rem; color:var(--ink-secondary);">本階聽音、拼寫、開口三關全達 4★ 以上！</div>
+             </div>
+           </div>`
+        : '';
 
       container.innerHTML = `
         <div class="stage-wrap">
@@ -167,21 +227,8 @@ export function renderSpeakScore(
         finalScore.improved ? `・刷新 ${lvlBadge} 紀錄！` : ''
       }）
             </div>
-            ${
-              receipt
-                ? `<div class="vault-receipt-banner">
-                     <span class="vault-receipt-icon">★</span>
-                     <div>
-                       <strong>+${receipt.deposited} 顆星已永久存入「${kid.name} 的星星時光金庫」！</strong>
-                       <div style="font-size:0.82rem; color:var(--ink-secondary);">歷史總累積：${receipt.lifetime} ★${
-                    receipt.newlyUnlocked?.length
-                      ? ` ｜ 🎉 解鎖新紀念章：【${receipt.newlyUnlocked.map((m) => m.title).join('、')}】`
-                      : ''
-                  }</div>
-                     </div>
-                   </div>`
-                : ''
-            }
+            ${statusBanner}
+            ${masteryBanner}
             <div style="width:100%; max-width:560px; text-align:left; border:1px solid var(--border); border-radius:14px; padding:12px 16px; background:var(--bg-page);">
               ${items
                 .map(
@@ -247,32 +294,46 @@ export function renderSpeakScore(
 
     let resultHtml = '';
     if (lastResult) {
-      const isBlockedZero = lastResult.stars === 0;
-      const panelCls = lastResult.stars >= 4 ? 'good' : lastResult.stars === 3 ? 'retry' : 'low';
+      const isNetErr = !!lastResult.isNetworkError;
+      const isBlockedZero = !isNetErr && lastResult.stars === 0;
+      const panelCls = isNetErr ? 'retry' : lastResult.stars >= 4 ? 'good' : lastResult.stars === 3 ? 'retry' : 'low';
       const diffHtml = (lastResult.wordResults || [])
         .map((w) => `<span class="diff-chip ${w.matched ? 'hit' : 'miss'}">${w.word}</span>`)
         .join('');
 
       resultHtml = `
         <div class="result-panel ${panelCls}">
-          <div style="margin-bottom:6px;">${renderStarsHtml(lastResult.stars, 'lg')}</div>
-          <div style="font-weight:800; font-size:1.08rem;">本次得分：${lastResult.stars} / 5 顆星${isBlockedZero ? '（需重新唸一次喔）' : ''}</div>
-          <div class="word-diff-row">${diffHtml}</div>
+          ${
+            isNetErr
+              ? `<div style="font-weight:800; font-size:1.05rem; margin-bottom:6px;">📡 連線暫時中斷（尚未計分）</div>`
+              : `<div style="margin-bottom:6px;">${renderStarsHtml(lastResult.stars, 'lg')}</div>
+                 <div style="font-weight:800; font-size:1.08rem;">本次得分：${lastResult.stars} / 5 顆星${isBlockedZero ? '（需重新唸一次喔）' : ''}</div>
+                 <div class="word-diff-row">${diffHtml}</div>`
+          }
           <div style="font-size:0.95rem; font-weight:600; color:var(--ink); margin-top:6px;">
             ${lastResult.feedbackZh}
           </div>
-          <div style="font-size:0.84rem; color:var(--ink-secondary); margin-top:6px;">
-            系統聽到：${lastResult.heardText ? `“${lastResult.heardText}”` : '（未收到清晰語音）'}
-          </div>
+          ${
+            !isNetErr
+              ? `<div style="font-size:0.84rem; color:var(--ink-secondary); margin-top:6px;">
+                   系統聽到：${lastResult.heardText ? `“${lastResult.heardText}”` : '（未收到清晰語音）'}
+                 </div>`
+              : ''
+          }
           <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:14px;">
-            ${lastRecordingUrl ? `<button class="btn btn-secondary btn-sm" id="btn-play-mine">重聽我的錄音</button>` : ''}
+            ${lastRecPayload?.objectUrl ? `<button class="btn btn-secondary btn-sm" id="btn-play-mine">重聽我的錄音</button>` : ''}
+            ${
+              isNetErr && lastRecPayload?.base64
+                ? `<button class="btn btn-primary btn-sm" id="btn-retry-eval">🔄 重送剛才錄音（免重唸）</button>`
+                : ''
+            }
             <button class="btn ${isBlockedZero ? 'btn-primary' : 'btn-soft'} btn-sm" id="btn-re-record">
-              ${isBlockedZero ? '🎙️ 用正常音量重新唸一次' : '再唸一次衝 5★'}
+              ${isBlockedZero ? '🎙️ 用正常音量重新唸一次' : isNetErr ? '重新錄音' : '再唸一次衝 5★'}
             </button>
             ${
-              !isBlockedZero
+              !isBlockedZero && !isNetErr
                 ? `<button class="btn btn-primary btn-sm" id="btn-speak-next">
-                     ${idx + 1 >= items.length ? '存入星星並看總成績 →' : '下一題 →'}
+                     ${idx + 1 >= items.length ? '記錄星星並看總成績 →' : '下一題 →'}
                    </button>`
                 : ''
             }
@@ -320,7 +381,7 @@ export function renderSpeakScore(
             <div id="speak-status-line" style="font-size:0.92rem; font-weight:700; color:${isRecording ? 'var(--danger)' : 'var(--ink-secondary)'};">
               ${
                 isEvaluating
-                  ? 'AI 正在盲聽比對你的發音細節...'
+                  ? 'AI 正在仔細聽你的發音細節...'
                   : isRecording
                   ? liveClipWarning
                     ? '⚠️ 聲音太大快破音囉！請放輕一點清楚唸'
@@ -353,13 +414,13 @@ export function renderSpeakScore(
     });
 
     container.querySelector('#btn-speak-demo')?.addEventListener('click', () => {
-      speakText(item.text, { state, voice, rate: 1.0 });
+      speakText(item.text, { state, voice: getVoice(), rate: 1.0 });
     });
     container.querySelector('#btn-speak-slow')?.addEventListener('click', () => {
-      speakText(item.text, { state, voice, rate: 0.75 });
+      speakText(item.text, { state, voice: getVoice(), rate: 0.75 });
     });
     container.querySelector('#btn-speak-xslow')?.addEventListener('click', () => {
-      speakText(item.text, { state, voice, rate: 0.5 });
+      speakText(item.text, { state, voice: getVoice(), rate: 0.5 });
     });
 
     container.querySelector('#btn-cancel-eval')?.addEventListener('click', () => {
@@ -370,6 +431,12 @@ export function renderSpeakScore(
       }
       isEvaluating = false;
       render();
+    });
+
+    container.querySelector('#btn-retry-eval')?.addEventListener('click', () => {
+      if (lastRecPayload?.base64 && !isEvaluating) {
+        runEvaluationOnPayload(item, lastRecPayload);
+      }
     });
 
     container.querySelector('#btn-mic-toggle')?.addEventListener('click', async () => {
@@ -411,9 +478,8 @@ export function renderSpeakScore(
     });
 
     container.querySelector('#btn-play-mine')?.addEventListener('click', () => {
-      if (lastRecordingUrl) {
-        const a = new Audio(lastRecordingUrl);
-        a.play().catch(() => {});
+      if (lastRecPayload?.objectUrl) {
+        playRecordingBlobUrl(lastRecPayload.objectUrl);
       }
     });
 
@@ -430,8 +496,9 @@ export function renderSpeakScore(
         render();
         setTimeout(() => {
           if (document.body.contains(container)) {
-            speakText(items[idx].text, { state, voice, rate: 1.0 });
-            if (items[idx + 1]) prefetchTextAudio(items[idx + 1].text, { state, voice }).catch(() => {});
+            const v = getVoice();
+            speakText(items[idx].text, { state, voice: v, rate: 1.0 });
+            if (items[idx + 1]) prefetchTextAudio(items[idx + 1].text, { state, voice: v }).catch(() => {});
           }
         }, 200);
       } else {
@@ -439,25 +506,54 @@ export function renderSpeakScore(
         const avgStars = Math.round(
           bestStarsPerItem.reduce((a, b) => a + b, 0) / Math.max(1, items.length)
         );
-        const earned = Math.max(1, avgStars);
+        const earned = Math.max(0, Math.min(5, avgStars));
         finalScore = recordUnitSkillScore(state, kid.id, unit.id, 'speak', earned, {
           unitCode: unit.code,
           level,
-          batchLabel
+          batchLabel,
+          batchId
         });
         finished = true;
-        playSfx(finalScore.vaultReceipt?.newlyUnlocked?.length ? 'milestone' : earned === 5 ? 'star5' : 'vault');
+        playSfx(
+          finalScore.masteryBonus || finalScore.vaultReceipt?.newlyUnlocked?.length
+            ? 'milestone'
+            : earned === 5
+            ? 'star5'
+            : 'vault'
+        );
         if (onFinishUnitSkill) onFinishUnitSkill();
         render();
-        triggerStarCelebration({ stars: earned, vaultReceipt: finalScore.vaultReceipt });
+        if (finalScore.delta > 0 || finalScore.masteryBonus) {
+          triggerStarCelebration({
+            stars: Math.max(earned, finalScore.masteryBonus ? 5 : earned),
+            vaultReceipt: finalScore.vaultReceipt || finalScore.masteryBonus?.receipt
+          });
+        }
       }
     });
   }
 
   render();
-  setTimeout(() => {
+  introTimer = setTimeout(() => {
     if (document.body.contains(container) && items[0]) {
-      speakText(items[0].text, { state, voice, rate: 1.0 });
+      speakText(items[0].text, { state, voice: getVoice(), rate: 1.0 });
     }
   }, 200);
+
+  return function cleanup() {
+    if (introTimer) clearTimeout(introTimer);
+    if (evalAbortCtrl) {
+      try {
+        evalAbortCtrl.abort();
+      } catch {}
+    }
+    if (activeRecorder) {
+      try {
+        activeRecorder.abort?.();
+      } catch {}
+      activeRecorder = null;
+    }
+    revokeRecordingUrl();
+    stopSpeaking();
+  };
 }

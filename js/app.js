@@ -22,9 +22,17 @@ import {
   saveState,
   saveUnitAiBatch,
   setActiveBatchId,
+  setStateMutationListener,
   setUnitActiveLevel,
   VOICE_PROFILES
 } from './storage.js';
+import {
+  isCloudSyncReady,
+  pullCloudSync,
+  pushAllKidsToCloud,
+  schedulePushKid,
+  subscribeSyncStatus
+} from './cloudSync.js';
 import { analyzeWordPhonics, renderColoredWordHtml } from './curriculum/phonics.js';
 import {
   buildUnitWordMap,
@@ -43,7 +51,14 @@ import {
   READINGS
 } from './curriculum/readings.js';
 import { generateFreshReading, generateUnitWordBatch } from './openrouter.js';
-import { playSfx, prebakeAudioBatch, speakText, stopSpeaking } from './audio.js';
+import {
+  playSfx,
+  prebakeAudioBatch,
+  primeAudioForSequence,
+  speakText,
+  stopAllAudioAndMic,
+  stopSpeaking
+} from './audio.js';
 import { renderSoundEar } from './modes/soundEar.js';
 import { renderWordSpelling } from './modes/wordSpelling.js';
 import { renderSpeakScore } from './modes/speakScore.js';
@@ -69,6 +84,8 @@ let isWarmupPlaying = false;
 let warmupHighlightIdx = -1;
 let isGeneratingUnitBatch = false;
 let unitBatchStatusText = '';
+let currentViewCleanup = null;
+let activeModalClose = null;
 
 // DOM refs
 const topBar = document.getElementById('top-bar');
@@ -216,7 +233,8 @@ function bindVoicePicker(container, kid, onRefresh) {
       const nextVoice = btn.dataset.setVoice;
       kid.voice = nextVoice;
       state.activeVoice = nextVoice;
-      saveState(state);
+      kid.updatedAt = Date.now();
+      saveState(state, { changedKidId: kid.id });
       const vp = VOICE_PROFILES.find((v) => v.id === nextVoice) || VOICE_PROFILES[0];
       speakText(vp.sample, { state, voice: nextVoice, rate: 1.0 });
       showToast(`發音老師已切換為：${vp.label}`);
@@ -318,7 +336,7 @@ function renderLauncher() {
   const kadVault = getKidVaultStats(kadrian);
   const hasKey = !!state.openrouter.apiKey;
 
-  const voiceLabel = (vId) => VOICE_PROFILES.find((v) => v.id === vId)?.name || 'Coral';
+  const voiceLabel = (vId) => VOICE_PROFILES.find((v) => v.id === vId)?.name || 'Ava';
 
   mainView.innerHTML = `
     <div class="launcher-wrap">
@@ -365,7 +383,7 @@ function renderLauncher() {
         ${
           !hasKey
             ? `<button class="btn btn-soft btn-sm" id="launcher-unlock-vault">🔐 輸入 4 位數家庭密碼啟用雲端 AI（每台 iPad 只需一次）</button>`
-            : `<span style="font-size:0.86rem; color:var(--success); font-weight:700;">✓ 雲端 AI、盲聽評分與三款真人語音已就緒</span>`
+            : `<span style="font-size:0.86rem; color:var(--success); font-weight:700;">✓ 雲端 AI、即時發音評分與三款真人語音已就緒</span>`
         }
         <button class="btn btn-secondary btn-sm" id="launcher-settings">設定與學習紀錄</button>
       </div>
@@ -378,6 +396,14 @@ function renderLauncher() {
       currentView = 'home';
       playSfx('tap');
       renderApp();
+      if (isCloudSyncReady(state)) {
+        pullCloudSync(state, { force: true }).then((res) => {
+          if (res?.changed) {
+            refreshWordMap();
+            renderApp();
+          }
+        });
+      }
     });
   });
 
@@ -442,7 +468,8 @@ function renderHome() {
       .join('');
   } else {
     // Pillar 2: Standalone Reading Studio Shelf ("分級故事與小百科")
-    const rawPool = [...(kid.savedAiReadings || []), ...READINGS];
+    // Built-in verified readings first; AI stories appear under "✨ AI 收藏" or after built-in stories
+    const rawPool = [...READINGS, ...(kid.savedAiReadings || [])];
     const rLevelFilter = kid.readingLevel || 'lv1';
     const filtered = filterReadings({
       allReadings: rawPool,
@@ -935,14 +962,41 @@ function renderUnitHub() {
     });
   });
 
-  // Bind 12-Word Follow-Along Warmup Player
+  // Bind 12-Word Follow-Along Warmup Player (in-place highlight — zero DOM flicker!)
+  const syncWarmupDom = () => {
+    const btn = mainView.querySelector('#btn-warmup-12');
+    if (btn) {
+      btn.classList.toggle('btn-primary', isWarmupPlaying);
+      btn.classList.toggle('btn-secondary', !isWarmupPlaying);
+      btn.textContent = isWarmupPlaying
+        ? `⏹ 停止帶唸（${warmupHighlightIdx + 1}/${activePack.words.length}）`
+        : '▶ 帶我唸一輪（12 字暖身）';
+    }
+    mainView.querySelectorAll('.word-wall-card').forEach((card, i) => {
+      const isAct = isWarmupPlaying && warmupHighlightIdx === i;
+      card.classList.toggle('warmup-active', isAct);
+      if (isAct) {
+        const sp = card.querySelector('.ww-speaker');
+        if (sp) {
+          sp.replaceWith(
+            Object.assign(document.createElement('span'), {
+              className: 'ww-badge heard',
+              textContent: '✓'
+            })
+          );
+        }
+      }
+    });
+  };
+
   mainView.querySelector('#btn-warmup-12')?.addEventListener('click', async () => {
     if (isWarmupPlaying) {
       stopWarmupLoop();
       stopSpeaking();
-      renderUnitHub();
+      syncWarmupDom();
       return;
     }
+    primeAudioForSequence();
     hideWordXray();
     stopSpeaking();
     const myRun = ++warmupRunId;
@@ -952,10 +1006,9 @@ function renderUnitHub() {
       warmupHighlightIdx = i;
       const wObj = activePack.words[i];
       markWordHeard(state, kid.id, wObj.word);
-      renderUnitHub();
-      await speakText(wObj.word, { state, voice, rate: 0.92 });
+      syncWarmupDom();
+      await speakText(wObj.word, { state, voice: kid.voice || 'coral', rate: 0.92 });
       if (myRun !== warmupRunId || currentView !== 'unit') break;
-      // Leave 1.2s pause so the child can repeat aloud!
       await new Promise((r) => setTimeout(r, 1200));
     }
     if (myRun === warmupRunId) {
@@ -963,7 +1016,7 @@ function renderUnitHub() {
       if (currentView === 'unit') {
         playSfx('ok');
         showToast('太棒了！已完成 12 個單字跟讀暖身，去下面闖關吧！');
-        renderUnitHub();
+        syncWarmupDom();
       }
     }
   });
@@ -1048,14 +1101,16 @@ function renderUnitHub() {
 }
 
 function openQuickUnlockFlow() {
+  activeModalClose = () => modalBackdrop.classList.add('hidden');
   openPinGate({
     state,
     modalBackdrop,
     modalDialog,
-    title: '啟用雲端 AI 與盲聽評分',
+    title: '啟用雲端 AI 與即時發音評分',
     subtitle: '輸入 4 位數家庭密碼（此 iPad 解鎖一次即永久保存）',
     onToast: showToast,
     onUnlocked: () => {
+      activeModalClose = null;
       modalBackdrop.classList.add('hidden');
       renderApp();
     }
@@ -1064,6 +1119,7 @@ function openQuickUnlockFlow() {
 
 function openKidVaultFlow() {
   if (!currentKidId) return;
+  activeModalClose = () => modalBackdrop.classList.add('hidden');
   openStarVaultModal({
     state,
     kid: state.kids[currentKidId],
@@ -1075,18 +1131,20 @@ function openKidVaultFlow() {
 }
 
 function openSettingsFlow() {
+  activeModalClose = () => modalBackdrop.classList.add('hidden');
   openPinGate({
     state,
     modalBackdrop,
     modalDialog,
     onToast: showToast,
     onUnlocked: () => {
-      openSettingsModal({
+      activeModalClose = openSettingsModal({
         state,
         activeKidId: currentKidId,
         modalBackdrop,
         modalDialog,
         onStateUpdated: () => {
+          activeModalClose = null;
           refreshWordMap();
           renderApp();
         },
@@ -1097,8 +1155,14 @@ function openSettingsFlow() {
 }
 
 function renderApp() {
+  if (typeof currentViewCleanup === 'function') {
+    try {
+      currentViewCleanup();
+    } catch {}
+    currentViewCleanup = null;
+  }
   stopWarmupLoop();
-  stopSpeaking();
+  stopAllAudioAndMic();
   hideWordXray();
   updateTopBar();
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -1119,7 +1183,7 @@ function renderApp() {
   } else if (currentView === 'unit') {
     renderUnitHub();
   } else if (currentView === 'sound') {
-    renderSoundEar(mainView, {
+    currentViewCleanup = renderSoundEar(mainView, {
       state,
       kid,
       unit,
@@ -1133,7 +1197,7 @@ function renderApp() {
       }
     });
   } else if (currentView === 'spell') {
-    renderWordSpelling(mainView, {
+    currentViewCleanup = renderWordSpelling(mainView, {
       state,
       kid,
       unit,
@@ -1147,7 +1211,7 @@ function renderApp() {
       }
     });
   } else if (currentView === 'speak') {
-    renderSpeakScore(mainView, {
+    currentViewCleanup = renderSpeakScore(mainView, {
       state,
       kid,
       unit,
@@ -1172,7 +1236,7 @@ function renderApp() {
   } else if (currentView === 'libraryRead') {
     const saved = (kid.savedAiReadings || []).find((x) => x.id === activeReadingId);
     const reading = saved || getReadingById(activeReadingId);
-    renderDailyReading(mainView, {
+    currentViewCleanup = renderDailyReading(mainView, {
       state,
       kid,
       initialReading: reading,
@@ -1182,6 +1246,7 @@ function renderApp() {
       renderStarsHtml,
       onWordTap: (w) => showWordXray(w, reading?.level || 'lv1'),
       onFinishReading: updateTopBar,
+      onVoiceChanged: updateTopBar,
       onBackToShelf: () => {
         homeTab = 'library';
         currentView = 'home';
@@ -1210,6 +1275,14 @@ document.getElementById('btn-switch-kid').addEventListener('click', () => {
   playSfx('tap');
   currentView = 'launcher';
   renderApp();
+  if (isCloudSyncReady(state)) {
+    pullCloudSync(state, { force: true }).then((res) => {
+      if (res?.changed) {
+        refreshWordMap();
+        renderApp();
+      }
+    });
+  }
 });
 
 document.getElementById('btn-vault-chip')?.addEventListener('click', openKidVaultFlow);
@@ -1227,7 +1300,15 @@ document.getElementById('btn-coplay-toggle').addEventListener('click', () => {
 document.getElementById('btn-settings').addEventListener('click', openSettingsFlow);
 
 modalBackdrop.addEventListener('click', (e) => {
-  if (e.target === modalBackdrop) modalBackdrop.classList.add('hidden');
+  if (e.target === modalBackdrop) {
+    if (typeof activeModalClose === 'function') {
+      const fn = activeModalClose;
+      activeModalClose = null;
+      fn();
+    } else {
+      modalBackdrop.classList.add('hidden');
+    }
+  }
 });
 
 document.addEventListener('click', (e) => {
@@ -1236,15 +1317,79 @@ document.addEventListener('click', (e) => {
   }
 });
 
+// Cloud Sync wiring: auto-push per kid on mutations + auto-pull on start/resume
+setStateMutationListener(({ changedKidId }) => {
+  if (!isCloudSyncReady(state)) return;
+  if (changedKidId) {
+    schedulePushKid(state, changedKidId);
+  } else {
+    pushAllKidsToCloud(state).catch(() => {});
+  }
+});
+
+subscribeSyncStatus((s) => {
+  const badge = document.getElementById('header-sync-badge');
+  if (!badge) return;
+  if (!isCloudSyncReady(state) || s.status === 'off') {
+    badge.classList.add('hidden');
+    return;
+  }
+  badge.classList.remove('hidden');
+  badge.classList.toggle('is-syncing', s.status === 'syncing');
+  badge.classList.toggle('is-error', s.status === 'error');
+  badge.textContent =
+    s.status === 'syncing'
+      ? '☁️ 同步中'
+      : s.status === 'error'
+      ? '☁️ 離線暫存'
+      : '☁️ 已同步';
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && isCloudSyncReady(state)) {
+    pullCloudSync(state).then((res) => {
+      if (res?.changed) {
+        refreshWordMap();
+        if (['launcher', 'home', 'unit'].includes(currentView)) {
+          renderApp();
+        } else {
+          updateTopBar();
+        }
+      }
+    });
+  }
+});
+
 if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  navigator.serviceWorker
+    .register('./sw.js')
+    .then((reg) => {
+      reg.update().catch(() => {});
+    })
+    .catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    try {
+      if (!sessionStorage.getItem('ees_sw_reloaded_v5')) {
+        sessionStorage.setItem('ees_sw_reloaded_v5', '1');
+        window.location.reload();
+      }
+    } catch {}
+  });
 }
 
-// Initial render + async triple-store recovery
+// Initial render + async triple-store recovery + cloud sync pull
 renderApp();
 hydratePersistentState(state).then((recovered) => {
   if (recovered) {
     refreshWordMap();
     renderApp();
+  }
+  if (isCloudSyncReady(state)) {
+    pullCloudSync(state, { force: true }).then((res) => {
+      if (res?.changed) {
+        refreshWordMap();
+        renderApp();
+      }
+    });
   }
 });

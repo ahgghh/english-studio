@@ -1,4 +1,4 @@
-const CACHE_NAME = 'english-studio-v4.1.0';
+const CACHE_NAME = 'english-studio-v5.0.0';
 const AUDIO_CACHE_NAME = 'english-studio-static-voices-v4.1';
 const STATIC_ASSETS = [
   './',
@@ -9,6 +9,7 @@ const STATIC_ASSETS = [
   './js/app.js',
   './js/vault.js',
   './js/storage.js',
+  './js/cloudSync.js',
   './js/audio.js',
   './js/openrouter.js',
   './js/parentPanel.js',

@@ -1,16 +1,19 @@
 // =========================================================
-// Everyday English Studio V3 — OpenRouter TTS, Blind Speech Grader & Tiered AI
-// 1. Direct fast gpt-audio-mini synthesis (zero wasted dead-endpoint probes)
-// 2. True Blind Phonetic Evaluation (AI NEVER sees the target text upfront!)
-// 3. Lv.1 / Lv.2 / Lv.3 Adaptive Story & Practice Generators
+// Everyday English Studio V5 — Dedicated OpenRouter TTS, Speech Grader & Tiered AI
+// 1. Dedicated Pure-TTS Endpoint (/api/v1/audio/speech) — ZERO LLM chat hallucination/refusal!
+//    Primary: microsoft/mai-voice-2.1-flash -> Fallback: elevenlabs/eleven-flash-v2.5 -> deepgram/aura-2
+// 2. Objective Phonetic Speech Evaluator (Anti-Shout Gate + Network Error Retry)
+// 3. Lv.1 / Lv.2 / Lv.3 Adaptive Story & 12-Word Batch Generators with Strict Schema Validation
 // =========================================================
 
 import {
   checkAndIncrementApiUsage,
   checkApiQuota,
   DEFAULT_CHAT_MODEL,
+  DEFAULT_TTS_MODEL,
   incrementApiUsage,
   normalizeChatModel,
+  normalizeTtsModel,
   saveState
 } from './storage.js';
 import { areWordsPhoneticMatch, autoChunkWord, diagnosePhoneticConfusion } from './curriculum/phonics.js';
@@ -20,19 +23,46 @@ import { READING_GENRES } from './curriculum/readings.js';
 export { READING_GENRES };
 
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
+
 const FALLBACK_CHAT_MODELS = [
+  'google/gemini-3.8-flash',
   'google/gemini-3.7-flash',
   'google/gemini-3.6-flash',
   'google/gemini-3.1-flash-lite',
   'google/gemini-2.5-flash-lite'
 ];
 
+const TTS_FALLBACK_ORDER = [
+  'microsoft/mai-voice-2.1-flash',
+  'elevenlabs/eleven-flash-v2.5',
+  'deepgram/aura-2'
+];
+
+// Verified against live OpenRouter GET /api/v1/audio/speech/models
+const TTS_VOICE_MAP = {
+  'microsoft/mai-voice-2.1-flash': {
+    coral: 'en-US-Olivia:MAI-Voice-2.1-Flash',
+    sage: 'en-US-Harper:MAI-Voice-2.1-Flash',
+    ash: 'en-US-Ethan:MAI-Voice-2.1-Flash'
+  },
+  'elevenlabs/eleven-flash-v2.5': {
+    coral: 'sarah',
+    sage: 'jessica',
+    ash: 'brian'
+  },
+  'deepgram/aura-2': {
+    coral: 'aura-2-thalia-en',
+    sage: 'aura-2-asteria-en',
+    ash: 'aura-2-apollo-en'
+  }
+};
+
 function buildHeaders(apiKey) {
   return {
     Authorization: `Bearer ${apiKey.trim()}`,
     'Content-Type': 'application/json',
     'HTTP-Referer': (typeof window !== 'undefined' && window.location?.origin) || 'https://ahgghh.github.io',
-    'X-Title': 'Everyday English Studio V3'
+    'X-Title': 'Everyday English Studio'
   };
 }
 
@@ -71,7 +101,7 @@ export function normalizeTokens(str) {
 }
 
 // =========================================================
-// Strict Phonetic + Homophone-Aware Blind Transcript Scoring
+// Strict Phonetic + Homophone-Aware Transcript Scoring
 // =========================================================
 
 export function evaluateTranscriptStrict(expectedSentence, heardTranscript, { clarity = 5 } = {}) {
@@ -86,7 +116,7 @@ export function evaluateTranscriptStrict(expectedSentence, heardTranscript, { cl
       wordResults: displayWords.map((w) => ({ word: w, matched: false })),
       feedbackZh: '沒有聽到清楚的英文發音喔！請靠近一點、像平常說話一樣清楚唸出來。',
       trickySound: '',
-      source: 'blind-ai'
+      source: 'ai-eval'
     };
   }
 
@@ -137,7 +167,6 @@ export function evaluateTranscriptStrict(expectedSentence, heardTranscript, { cl
     .map((w) => w.word.replace(/[^a-zA-Z]/g, ''))
     .filter(Boolean);
 
-  // Check if a missed word was pronounced as a known minimal-pair neighbor!
   let specificPhoneticTip = '';
   let trickyLabel = '';
   for (const mw of missedRawWords) {
@@ -153,13 +182,12 @@ export function evaluateTranscriptStrict(expectedSentence, heardTranscript, { cl
   if (polarityConflict) {
     stars = 1;
   } else if (displayWords.length === 1) {
-    // Single-word precision mode (Lv.1 entry!)
     if (hitRatio >= 0.99 && extraUnmatched === 0) {
       stars = clarity >= 4 ? 5 : 4;
     } else if (hitRatio >= 0.99 && extraUnmatched === 1) {
       stars = 4;
     } else if (specificPhoneticTip) {
-      stars = 2; // Recognized a close English minimal pair, needs mouth adjustment!
+      stars = 2;
     } else {
       stars = 1;
     }
@@ -193,7 +221,7 @@ export function evaluateTranscriptStrict(expectedSentence, heardTranscript, { cl
   } else if (stars === 2) {
     feedbackZh = `有開口很棒！不過「${missedRawWords.slice(0, 3).join('、')}」發音還沒對上（聽到 “${heardTranscript}”），先聽 0.75x 慢速示範再試一次。`;
   } else {
-    feedbackZh = `系統盲聽聽到的是 “${heardTranscript}”，跟目標發音差距較大，先聽一次示範、放慢速度清楚唸出來吧！`;
+    feedbackZh = `系統聽到的是 “${heardTranscript}”，跟目標發音差距較大，先聽一次示範、放慢速度清楚唸出來吧！`;
   }
 
   return {
@@ -202,7 +230,7 @@ export function evaluateTranscriptStrict(expectedSentence, heardTranscript, { cl
     wordResults,
     feedbackZh,
     trickySound: trickyLabel,
-    source: 'blind-ai'
+    source: 'ai-eval'
   };
 }
 
@@ -211,7 +239,7 @@ function expWordsNeedPolarityCheck(expTokens) {
 }
 
 // =========================================================
-// OpenRouter API Helpers & Direct Fast TTS
+// OpenRouter API Helpers & Dedicated Pure-TTS Engine
 // =========================================================
 
 function createTimedSignal(parentSignal, timeoutMs) {
@@ -273,10 +301,9 @@ async function postChatWithFallback({
 
       if (res.ok) {
         const data = await res.json();
-        // Auto-persist working model if we failed over from a retired one!
         if (state?.openrouter && state.openrouter.chatModel !== model) {
           state.openrouter.chatModel = model;
-          saveState(state);
+          saveState(state, { skipSync: true });
         }
         return { data, model };
       }
@@ -320,177 +347,95 @@ export async function testOpenRouterConnection(apiKey, model = DEFAULT_CHAT_MODE
   return `${reply}（使用模型：${usedModel}）`;
 }
 
-function base64ToUint8Array(b64) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-
-function pcm16ToWavBlob(pcmBytes, sampleRate = 24000, numChannels = 1) {
-  const leadSamples = Math.round(sampleRate * 0.14) * numChannels;
-  const tailSamples = Math.round(sampleRate * 0.08) * numChannels;
-  const leadBytes = leadSamples * 2;
-  const tailBytes = tailSamples * 2;
-  const totalDataBytes = leadBytes + pcmBytes.byteLength + tailBytes;
-
-  const header = new ArrayBuffer(44);
-  const view = new DataView(header);
-  const writeStr = (offset, str) => {
-    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-  };
-  writeStr(0, 'RIFF');
-  view.setUint32(4, 36 + totalDataBytes, true);
-  writeStr(8, 'WAVE');
-  writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * numChannels * 2, true);
-  view.setUint16(32, numChannels * 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, 'data');
-  view.setUint32(40, totalDataBytes, true);
-
-  return new Blob([header, new Uint8Array(leadBytes), pcmBytes, new Uint8Array(tailBytes)], {
-    type: 'audio/wav'
-  });
-}
-
-function isAudioTranscriptClean(expectedText, spokenTranscript) {
-  const t = (spokenTranscript || '').trim().toLowerCase();
-  const expLow = (expectedText || '').trim().toLowerCase();
-  if (!t) return true;
-
-  const chattyMarkers = [
-    'of course',
-    'sure',
-    'certainly',
-    'here is',
-    "i'm here",
-    'i am here',
-    'listen carefully',
-    'to pronounce',
-    'let me',
-    'happy to'
-  ];
-  if (chattyMarkers.some((m) => t.includes(m) && !expLow.includes(m))) return false;
-
-  const expWords = normalizeTokens(expectedText);
-  const gotWords = normalizeTokens(t);
-  if (!expWords.length) return true;
-  if (gotWords.length > Math.max(expWords.length * 2 + 2, expWords.length + 5)) return false;
-  return true;
+export function isValidMp3Bytes(u8) {
+  if (!u8 || u8.length < 400) return false;
+  // ID3 tag header ("ID3")
+  if (u8[0] === 0x49 && u8[1] === 0x44 && u8[2] === 0x33) return true;
+  // Raw MPEG audio frame sync (0xFF 0xE0..0xFF) within first 16 bytes
+  const limit = Math.min(16, u8.length - 1);
+  for (let i = 0; i < limit; i++) {
+    if (u8[i] === 0xff && (u8[i + 1] & 0xe0) === 0xe0) return true;
+  }
+  return false;
 }
 
 export async function synthesizeSpeechOpenRouter({ state, text, voice = 'coral', signal = undefined }) {
   const cfg = state?.openrouter;
   if (!cfg?.apiKey) return { blob: null, source: null, error: '尚未解鎖 API Key' };
 
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return { blob: null, source: null, error: '無文字內容' };
+
   const quota = checkApiQuota(state);
   if (!quota.allowed) {
     return { blob: null, source: null, error: `已達每日上限 (${quota.limit} 次)` };
   }
 
-  const safeVoice = ['coral', 'sage', 'ash', 'alloy', 'echo', 'shimmer', 'verse', 'ballad'].includes(voice)
-    ? voice
-    : 'coral';
+  const slot = ['coral', 'sage', 'ash'].includes(voice) ? voice : 'coral';
+  const primary = normalizeTtsModel(cfg.ttsModel || DEFAULT_TTS_MODEL);
+  const candidates = Array.from(new Set([primary, ...TTS_FALLBACK_ORDER]));
+  let lastError = '語音合成失敗';
 
-  const timed = createTimedSignal(signal, 9500);
-  try {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: buildHeaders(cfg.apiKey),
-      signal: timed.signal,
-      body: JSON.stringify({
-        model: cfg.ttsModel || 'openai/gpt-audio',
-        modalities: ['text', 'audio'],
-        stream: true,
-        temperature: 0,
-        max_tokens: Math.max(48, Math.min(240, text.split(/\s+/).length * 10)),
-        audio: { voice: safeVoice, format: 'pcm16' },
-        messages: [
-          {
-            role: 'system',
-            content:
-              'Offline phonics pronunciation dictionary reader. Speak ONLY the exact quoted English text aloud in crisp, clear, unhurried American English. Never greet, refuse, or add extra words.'
-          },
-          { role: 'user', content: 'Read dictionary entry: "thin"' },
-          { role: 'assistant', content: 'thin' },
-          { role: 'user', content: 'Read dictionary entry: "pig"' },
-          { role: 'assistant', content: 'pig' },
-          { role: 'user', content: `Read dictionary entry: "${text}"` }
-        ]
-      })
-    });
+  for (const model of candidates) {
+    const voiceMap = TTS_VOICE_MAP[model];
+    if (!voiceMap) continue;
+    const mappedVoice = voiceMap[slot] || voiceMap.coral;
+    const timed = createTimedSignal(signal, 10000);
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `HTTP ${res.status}`);
-    }
+    try {
+      const res = await fetch(`${OPENROUTER_BASE}/audio/speech`, {
+        method: 'POST',
+        headers: buildHeaders(cfg.apiKey),
+        signal: timed.signal,
+        body: JSON.stringify({
+          model,
+          input: cleanText,
+          voice: mappedVoice,
+          response_format: 'mp3'
+        })
+      });
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    const b64Parts = [];
-    let transcript = '';
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        lastError = errJson?.error?.message || `HTTP ${res.status}`;
+        continue;
+      }
 
-    while (true) {
-      if (timed.signal.aborted) {
-        try {
-          await reader.cancel();
-        } catch {}
-        if (timed.wasTimedOut()) throw new Error('語音合成逾時');
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('application/json') || contentType.includes('text/html')) {
+        lastError = '語音端點回傳非音訊資料';
+        continue;
+      }
+
+      const buf = await res.arrayBuffer();
+      const u8 = new Uint8Array(buf);
+      if (!isValidMp3Bytes(u8)) {
+        lastError = '音檔格式驗證失敗';
+        continue;
+      }
+
+      incrementApiUsage(state);
+      return {
+        blob: new Blob([u8], { type: 'audio/mpeg' }),
+        source: 'openrouter-tts',
+        model,
+        error: ''
+      };
+    } catch (e) {
+      if (e?.name === 'AbortError' && !timed.wasTimedOut()) {
         return { blob: null, source: null, aborted: true, error: '' };
       }
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const payload = trimmed.slice(5).trim();
-        if (!payload || payload === '[DONE]') continue;
-        try {
-          const chunk = JSON.parse(payload);
-          const delta = chunk?.choices?.[0]?.delta;
-          if (delta?.audio?.data) b64Parts.push(delta.audio.data);
-          if (delta?.audio?.transcript) transcript += delta.audio.transcript;
-          if (typeof delta?.content === 'string') transcript += delta.content;
-        } catch {}
-      }
+      lastError = timed.wasTimedOut() ? '語音合成逾時' : e?.message || '連線錯誤';
+    } finally {
+      timed.cleanup();
     }
-
-    if (!b64Parts.length || !isAudioTranscriptClean(text, transcript)) {
-      return { blob: null, source: null, error: '語音資料異常' };
-    }
-
-    const byteChunks = b64Parts.map(base64ToUint8Array);
-    const totalLen = byteChunks.reduce((sum, arr) => sum + arr.length, 0);
-    const merged = new Uint8Array(totalLen);
-    let offset = 0;
-    for (const arr of byteChunks) {
-      merged.set(arr, offset);
-      offset += arr.length;
-    }
-
-    incrementApiUsage(state);
-    return { blob: pcm16ToWavBlob(merged, 24000, 1), source: 'openrouter-audio', error: '' };
-  } catch (e) {
-    if (e?.name === 'AbortError' && !timed.wasTimedOut()) {
-      return { blob: null, source: null, aborted: true, error: '' };
-    }
-    return { blob: null, source: null, error: e?.message || '連線錯誤' };
-  } finally {
-    timed.cleanup();
   }
+
+  return { blob: null, source: null, error: lastError };
 }
 
 // =========================================================
-// True Blind Phonetic Speech Evaluator (Anti-Shouting + Zero Answer Leak!)
+// Objective Phonetic Speech Evaluator (Anti-Shout + Network Retry)
 // =========================================================
 
 export async function evaluateSpeechStrict({
@@ -503,7 +448,7 @@ export async function evaluateSpeechStrict({
   const displayWords = (expectedSentence || '').trim().split(/\s+/).filter(Boolean);
   const expTokens = normalizeTokens(expectedSentence);
 
-  // Layer 1: Client-side Acoustic Physics Gate (catches silence & shouting BEFORE calling AI!)
+  // Layer 1: Client-side Acoustic Physics Gate
   if (acousticMetrics) {
     if (acousticMetrics.isSilent) {
       return {
@@ -547,10 +492,11 @@ export async function evaluateSpeechStrict({
   const cfg = state?.openrouter;
   if (!cfg?.apiKey || !audioBase64) {
     return {
-      stars: 1,
+      stars: 0,
+      isNetworkError: true,
       heardText: '',
       wordResults: displayWords.map((w) => ({ word: w, matched: false })),
-      feedbackZh: '尚未解鎖 AI 發音評分金鑰！請點上方「解鎖雲端 AI」輸入 4 位數家庭密碼（只需一次）即可啟用真實盲聽評分。',
+      feedbackZh: '尚未解鎖 AI 發音評分金鑰！請點上方「解鎖 AI」輸入 4 位數家庭密碼（只需一次）即可啟用即時發音評分。',
       trickySound: '',
       source: 'locked'
     };
@@ -559,7 +505,8 @@ export async function evaluateSpeechStrict({
   const quota = checkAndIncrementApiUsage(state);
   if (!quota.allowed) {
     return {
-      stars: 1,
+      stars: 0,
+      isNetworkError: true,
       heardText: '',
       wordResults: displayWords.map((w) => ({ word: w, matched: false })),
       feedbackZh: `今日呼叫次數已達設定上限 (${quota.limit} 次)，可請爸爸媽媽到設定調高上限。`,
@@ -568,8 +515,7 @@ export async function evaluateSpeechStrict({
     };
   }
 
-  // Layer 2: 100% BLIND Phonetic Transcription (AI NEVER sees expectedSentence!)
-  const blindPrompt = `You are a strict, objective American English phonetician conducting a BLIND listening test on a child ESL learner's recording.
+  const evalPrompt = `You are a strict, objective American English phonetician conducting a blind listening test on a child ESL learner's recording.
 CRITICAL RULES:
 1. You DO NOT know what word or sentence the child was asked to read. Do NOT guess charitable phrases from unclear mumbles.
 2. If the child is shouting, yelling, screaming, groaning, or making non-English noise, set "isShoutingOrNoise": true and "heardText": "".
@@ -599,7 +545,7 @@ Return ONLY valid JSON:
           {
             role: 'user',
             content: [
-              { type: 'text', text: blindPrompt },
+              { type: 'text', text: evalPrompt },
               {
                 type: 'input_audio',
                 input_audio: { data: audioBase64, format: 'wav' }
@@ -623,7 +569,7 @@ Return ONLY valid JSON:
         feedbackZh: '聽起來太用力大吼或聲音糊在一起囉！本次為 0 顆星，請深呼吸用正常音量重唸一次。',
         trickySound: '',
         acousticFlag: 'shouting',
-        source: 'blind-ai'
+        source: 'ai-eval'
       };
     }
 
@@ -642,10 +588,11 @@ Return ONLY valid JSON:
       };
     }
     return {
-      stars: 0,
+      stars: null,
+      isNetworkError: true,
       heardText: '',
       wordResults: displayWords.map((w) => ({ word: w, matched: false })),
-      feedbackZh: `雲端評分連線異常（${e?.message || '請檢查網路'}），請再試一次。`,
+      feedbackZh: `網路暫時連線不穩（${e?.message || '請檢查網路'}），不用重唸喔！點下方按鈕直接重送剛才錄音即可。`,
       trickySound: '',
       source: 'error'
     };
@@ -653,8 +600,38 @@ Return ONLY valid JSON:
 }
 
 // =========================================================
-// V4 Adaptive Story Generator & Header 12-Word Batch Generator
+// Adaptive Story Generator & Header 12-Word Batch Generator
 // =========================================================
+
+function sanitizeReadingQuestions(rawQuestions = []) {
+  const norm = (s) => String(s || '').trim().toLowerCase().replace(/[.!?]+$/, '');
+  return (Array.isArray(rawQuestions) ? rawQuestions : [])
+    .map((q) => {
+      const options = Array.from(
+        new Set(
+          (Array.isArray(q?.options) ? q.options : [])
+            .map((o) => String(o || '').trim())
+            .filter(Boolean)
+        )
+      );
+      if (!q?.q || options.length < 2) return null;
+      const rawAns = String(q.answer || '').trim();
+      let matchedAnswer = options.find((o) => o === rawAns);
+      if (!matchedAnswer) {
+        matchedAnswer = options.find((o) => norm(o) === norm(rawAns));
+      }
+      if (!matchedAnswer) {
+        matchedAnswer = options[0];
+      }
+      return {
+        q: String(q.q).trim(),
+        qZh: String(q.qZh || '').trim(),
+        options: options.slice(0, 4),
+        answer: matchedAnswer
+      };
+    })
+    .filter(Boolean);
+}
 
 export async function generateFreshReading({
   state,
@@ -670,11 +647,12 @@ export async function generateFreshReading({
   if (!quota.allowed) throw new Error(`已達今日 API 上限 (${quota.limit} 次)。`);
 
   const genre = READING_GENRES.find((g) => g.id === genreId) || READING_GENRES[0];
-  const wordPool = Array.isArray(customWords) && customWords.length
-    ? customWords.map((w) => (typeof w === 'string' ? w : w.word))
-    : unit
-    ? getUnitWords(unit, level).map((w) => w.word)
-    : ['sun', 'star', 'park', 'book', 'friend', 'water', 'cloud', 'tree'];
+  const wordPool =
+    Array.isArray(customWords) && customWords.length
+      ? customWords.map((w) => (typeof w === 'string' ? w : w.word))
+      : unit
+      ? getUnitWords(unit, level).map((w) => w.word)
+      : ['sun', 'star', 'park', 'book', 'friend', 'water', 'cloud', 'tree'];
   const targetWords = wordPool.join(', ');
 
   const levelSpec =
@@ -735,18 +713,31 @@ Return ONLY valid JSON:
   });
 
   const parsed = parseJsonSafe(data?.choices?.[0]?.message?.content || '');
-  if (!parsed || !Array.isArray(parsed.lines) || !Array.isArray(parsed.questions)) {
+  const cleanLines = (Array.isArray(parsed?.lines) ? parsed.lines : [])
+    .filter((l) => l && String(l.en || '').trim())
+    .map((l) => ({ en: String(l.en).trim(), zh: String(l.zh || '').trim() }));
+  const cleanQuestions = sanitizeReadingQuestions(parsed?.questions);
+
+  if (!parsed || cleanLines.length < 2 || cleanQuestions.length < 1) {
     throw new Error('AI 回傳格式不完整，請再點一次重試。');
   }
-  parsed.id = `ai-${level}-${genre.id}-${Date.now()}`;
-  parsed.unitId = unit ? unit.id : parsed.unitId || 'u01-ae';
-  parsed.level = level;
-  parsed.genreId = genre.id;
-  parsed.topicTag = genre.label;
-  return parsed;
+
+  return {
+    id: `ai-${level}-${genre.id}-${Date.now()}`,
+    unitId: unit ? unit.id : parsed.unitId || 'u01-ae',
+    level,
+    genreId: genre.id,
+    topicTag: genre.label,
+    titleZh: String(parsed.titleZh || 'AI 專屬故事').trim(),
+    titleEn: String(parsed.titleEn || 'A New Story').trim(),
+    focusWords: Array.isArray(parsed.focusWords)
+      ? parsed.focusWords.map((w) => String(w || '').toLowerCase().replace(/[^a-z]/g, '')).filter(Boolean)
+      : [],
+    lines: cleanLines,
+    questions: cleanQuestions
+  };
 }
 
-// V4 Header 12-Word Batch Generator (Strictly 12 brand-new words matching Unit phonics + Level!)
 export async function generateUnitWordBatch({ state, unit, level = 'lv1', excludeWords = [] }) {
   const cfg = state?.openrouter;
   if (!cfg?.apiKey) throw new Error('請先點上方「解鎖 AI」輸入 4 位數家庭密碼，即可無限生成 12 個新單字！');
@@ -812,88 +803,88 @@ Return ONLY valid JSON:
     throw new Error('AI 單字生成數量不足，請再點一次重試。');
   }
 
-    // Sanitize & normalize words (ensure clean chunks, no duplicates)
-    const seen = new Set();
-    const cleanWords = [];
-    for (const raw of parsed.words) {
-      const wStr = String(raw?.word || '').toLowerCase().replace(/[^a-z]/g, '');
-      if (!wStr || seen.has(wStr)) continue;
-      seen.add(wStr);
-      const chunks =
-        Array.isArray(raw.chunks) && raw.chunks.length && raw.chunks.join('').toLowerCase() === wStr
-          ? raw.chunks.map((c) => String(c).toLowerCase())
-          : autoChunkWord(wStr).map((c) => c.text);
-      cleanWords.push({
-        word: wStr,
-        chunks,
-        zh: String(raw.zh || '新單字').trim(),
-        example: String(raw.example || raw.easyExample || `Look at ${wStr}.`).trim()
-      });
-      if (cleanWords.length >= 12) break;
-    }
+  const seen = new Set();
+  const cleanWords = [];
+  for (const raw of parsed.words) {
+    const wStr = String(raw?.word || '').toLowerCase().replace(/[^a-z]/g, '');
+    if (!wStr || seen.has(wStr)) continue;
+    seen.add(wStr);
+    const chunks =
+      Array.isArray(raw.chunks) && raw.chunks.length && raw.chunks.join('').toLowerCase() === wStr
+        ? raw.chunks.map((c) => String(c).toLowerCase())
+        : autoChunkWord(wStr).map((c) => c.text);
+    cleanWords.push({
+      word: wStr,
+      chunks,
+      zh: String(raw.zh || '新單字').trim(),
+      example: String(raw.example || raw.easyExample || `Look at ${wStr}.`).trim()
+    });
+    if (cleanWords.length >= 12) break;
+  }
 
-    // Ensure earPairs strictly reference words inside cleanWords!
-    const validSet = new Set(cleanWords.map((x) => x.word));
-    const optCount = level === 'lv1' ? 2 : 3;
-    let cleanEarPairs = (Array.isArray(parsed.earPairs) ? parsed.earPairs : [])
-      .map((ep) => {
-        const tgt = String(ep?.target || '').toLowerCase().replace(/[^a-z]/g, '');
-        if (!validSet.has(tgt)) return null;
-        const validOpts = Array.from(
-          new Set(
-            (ep?.options || [])
-              .map((o) => String(o || '').toLowerCase().replace(/[^a-z]/g, ''))
-              .filter((o) => validSet.has(o))
-          )
-        );
-        if (!validOpts.includes(tgt)) validOpts.unshift(tgt);
-        for (const cand of cleanWords.map((x) => x.word)) {
-          if (validOpts.length >= optCount) break;
-          if (!validOpts.includes(cand)) validOpts.push(cand);
-        }
-        return {
-          target: tgt,
-          options: validOpts.slice(0, optCount),
-          focusSound: String(ep?.focusSound || unit.title).trim(),
-          hint: String(ep?.hint || `仔細聽母音與尾音：${tgt}`).replace(/\/[^/]+\//g, '').trim()
-        };
-      })
-      .filter(Boolean);
+  const validSet = new Set(cleanWords.map((x) => x.word));
+  const optCount = level === 'lv1' ? 2 : 3;
+  let cleanEarPairs = (Array.isArray(parsed.earPairs) ? parsed.earPairs : [])
+    .map((ep) => {
+      const tgt = String(ep?.target || '').toLowerCase().replace(/[^a-z]/g, '');
+      if (!validSet.has(tgt)) return null;
+      const validOpts = Array.from(
+        new Set(
+          (ep?.options || [])
+            .map((o) => String(o || '').toLowerCase().replace(/[^a-z]/g, ''))
+            .filter((o) => validSet.has(o))
+        )
+      );
+      if (!validOpts.includes(tgt)) validOpts.unshift(tgt);
+      for (const cand of cleanWords.map((x) => x.word)) {
+        if (validOpts.length >= optCount) break;
+        if (!validOpts.includes(cand)) validOpts.push(cand);
+      }
+      return {
+        target: tgt,
+        options: validOpts.slice(0, optCount),
+        focusSound: String(ep?.focusSound || unit.title).trim(),
+        hint: String(ep?.hint || `仔細聽母音與尾音：${tgt}`).replace(/\/[^/]+\//g, '').trim()
+      };
+    })
+    .filter(Boolean);
 
-    // Fallback earPairs if AI returned fewer than 6
-    while (cleanEarPairs.length < Math.min(6, cleanWords.length)) {
-      const targetItem = cleanWords[cleanEarPairs.length % cleanWords.length];
-      const others = cleanWords.filter((x) => x.word !== targetItem.word).slice(0, optCount - 1).map((x) => x.word);
-      cleanEarPairs.push({
-        target: targetItem.word,
-        options: [targetItem.word, ...others],
-        focusSound: unit.code,
-        hint: `注意聽「${targetItem.word}」（${targetItem.zh}）的發音細節！`
-      });
-    }
+  while (cleanEarPairs.length < Math.min(6, cleanWords.length)) {
+    const targetItem = cleanWords[cleanEarPairs.length % cleanWords.length];
+    const others = cleanWords
+      .filter((x) => x.word !== targetItem.word)
+      .slice(0, optCount - 1)
+      .map((x) => x.word);
+    cleanEarPairs.push({
+      target: targetItem.word,
+      options: [targetItem.word, ...others],
+      focusSound: unit.code,
+      hint: `注意聽「${targetItem.word}」（${targetItem.zh}）的發音細節！`
+    });
+  }
 
-    let cleanSpeak = (Array.isArray(parsed.speakItems) ? parsed.speakItems : [])
-      .filter((s) => s?.text)
-      .slice(0, 5)
-      .map((s) => ({
-        text: String(s.text).trim(),
-        zh: String(s.zh || '').trim(),
-        focus: Array.isArray(s.focus) ? s.focus : []
-      }));
+  let cleanSpeak = (Array.isArray(parsed.speakItems) ? parsed.speakItems : [])
+    .filter((s) => s?.text)
+    .slice(0, 5)
+    .map((s) => ({
+      text: String(s.text).trim(),
+      zh: String(s.zh || '').trim(),
+      focus: Array.isArray(s.focus) ? s.focus : []
+    }));
 
-    if (cleanSpeak.length < 4) {
-      cleanSpeak = cleanWords.slice(0, 5).map((item, i) => ({
-        text: i < 2 && level === 'lv1' ? item.word : item.example,
-        zh: item.zh,
-        focus: [item.word]
-      }));
-    }
+  if (cleanSpeak.length < 4) {
+    cleanSpeak = cleanWords.slice(0, 5).map((item, i) => ({
+      text: i < 2 && level === 'lv1' ? item.word : item.example,
+      zh: item.zh,
+      focus: [item.word]
+    }));
+  }
 
-    return {
-      words: cleanWords,
-      earPairs: cleanEarPairs.slice(0, 6),
-      speakItems: cleanSpeak
-    };
+  return {
+    words: cleanWords,
+    earPairs: cleanEarPairs.slice(0, 6),
+    speakItems: cleanSpeak
+  };
 }
 
 export async function generateFreshPracticeSet({ state, unit, level = 'lv1', excludeWords = [] }) {

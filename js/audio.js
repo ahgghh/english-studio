@@ -1,23 +1,33 @@
 // =========================================================
-// Everyday English Studio V3 — Zero-Delay Static MP3 + Pure WAV Audio Engine
-// 1. 0.05s Instant Static MP3 playback across 3 human voices (Coral, Sage, Ash)
-// 2. Pre-baked cache for AI-generated stories & practice items
-// 3. Deadlock-free Single-AudioContext 16kHz PCM WAV Mic Recorder + Anti-Shout Gate
-// 4. Musical WebAudio SFX & Golden Star Vault Celebration VFX
+// Everyday English Studio V5 — Zero-Delay Static MP3 + Dedicated TTS Audio Engine
+// 1. 0.05s Instant Static Azure MP3 playback across 3 voices (Ava / Aria / Andrew)
+// 2. Dedicated Pure-TTS v6 cache with MP3 magic-byte validation (zero corrupted audio!)
+// 3. Race-free iPad Safari audio unlock & sequence priming
+// 4. Unified Mic Hardware Lifecycle Cleanup (stopAllAudioAndMic) + Overlap-free Playback
 // =========================================================
 
-import { getCachedAudio, setCachedAudio } from './storage.js';
+import {
+  DEFAULT_TTS_MODEL,
+  deleteCachedAudio,
+  getCachedAudio,
+  normalizeTtsModel,
+  setCachedAudio
+} from './storage.js';
 import { STATIC_AUDIO_HASHES, STATIC_AUDIO_VOICES } from './curriculum/audioManifest.js';
 import { hashAudioText } from './vault.js';
-import { synthesizeSpeechOpenRouter } from './openrouter.js';
+import { isValidMp3Bytes, synthesizeSpeechOpenRouter } from './openrouter.js';
 
 let audioCtx = null;
 let sharedAudioEl = null;
 let currentBlobUrl = null;
 let speakSessionId = 0;
 let activeAbortController = null;
+let activeMicAbort = null;
 let loadingBadgeEl = null;
 const memAudioCache = new Map(); // Instant 0ms RAM Blob cache
+
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
 function getSharedAudioEl() {
   if (!sharedAudioEl) {
@@ -38,23 +48,27 @@ function initPassiveAudioUnlock() {
     unlockedOnce = true;
     ensureAudioCtx();
     const el = getSharedAudioEl();
-    if (!el.src) {
+    // Only prime if no real speakText session has started yet!
+    if (speakSessionId === 0 && !el.src) {
+      const unlockToken = speakSessionId;
       try {
-        el.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+        el.src = SILENT_WAV_DATA_URI;
         el.muted = true;
         const p = el.play();
         if (p && p.then) {
           p.then(() => {
-            if (el.src.startsWith('data:audio/wav;base64,UklGRig')) el.pause();
-            el.muted = false;
+            if (speakSessionId === unlockToken && el.src.startsWith('data:audio/wav;base64,UklGRig')) {
+              el.pause();
+              el.muted = false;
+            }
           }).catch(() => {
-            el.muted = false;
+            if (speakSessionId === unlockToken) el.muted = false;
           });
-        } else {
+        } else if (speakSessionId === unlockToken) {
           el.muted = false;
         }
       } catch {
-        el.muted = false;
+        if (speakSessionId === unlockToken) el.muted = false;
       }
     }
     window.removeEventListener('pointerdown', onFirstTap, true);
@@ -62,6 +76,32 @@ function initPassiveAudioUnlock() {
   window.addEventListener('pointerdown', onFirstTap, true);
 }
 initPassiveAudioUnlock();
+
+// Call synchronously inside click handlers before multi-sentence async sequences on iPad Safari
+export function primeAudioForSequence() {
+  ensureAudioCtx();
+  if (unlockedOnce) return;
+  unlockedOnce = true;
+  const el = getSharedAudioEl();
+  if (speakSessionId === 0 && !el.src) {
+    const token = speakSessionId;
+    try {
+      el.src = SILENT_WAV_DATA_URI;
+      el.muted = true;
+      const p = el.play();
+      if (p && p.then) {
+        p.then(() => {
+          if (speakSessionId === token) {
+            el.pause();
+            el.muted = false;
+          }
+        }).catch(() => {
+          if (speakSessionId === token) el.muted = false;
+        });
+      }
+    } catch {}
+  }
+}
 
 function setLoadingIndicator(visible, label = '正在合成真人語音...') {
   if (!loadingBadgeEl) {
@@ -89,7 +129,7 @@ export function ensureAudioCtx() {
 }
 
 // =========================================================
-// Musical SFX & Tasteful Golden Star Celebration VFX
+// Musical SFX & Golden Star Celebration VFX
 // =========================================================
 
 export function playSfx(type = 'tap') {
@@ -119,19 +159,16 @@ export function playSfx(type = 'tap') {
     note(523.25, 0, 0.11, 0.085, 'triangle');
     note(659.25, 0.075, 0.16, 0.095, 'triangle');
   } else if (type === 'star5') {
-    // Sparkling 4-note harp arpeggio for 5-star mastery!
     note(523.25, 0, 0.14, 0.09, 'triangle');
     note(659.25, 0.07, 0.15, 0.095, 'triangle');
     note(783.99, 0.14, 0.17, 0.1, 'triangle');
     note(1046.5, 0.21, 0.32, 0.115, 'sine');
   } else if (type === 'vault' || type === 'complete') {
-    // Crisp golden coin chime + warm chord into Star Time Vault
     note(587.33, 0, 0.11, 0.085, 'triangle');
     note(783.99, 0.08, 0.13, 0.095, 'triangle');
     note(987.77, 0.16, 0.18, 0.1, 'sine');
     note(1174.66, 0.24, 0.34, 0.11, 'sine');
   } else if (type === 'milestone') {
-    // Commemorative stamp unlock fanfare
     note(523.25, 0, 0.12, 0.09, 'triangle');
     note(659.25, 0.1, 0.12, 0.095, 'triangle');
     note(783.99, 0.2, 0.14, 0.1, 'triangle');
@@ -144,7 +181,7 @@ export function playSfx(type = 'tap') {
 }
 
 export function triggerStarCelebration({ stars = 3, vaultReceipt = null } = {}) {
-  if (typeof document === 'undefined') return;
+  if (typeof document === 'undefined' || stars <= 0) return;
   const count = stars >= 5 ? 18 : stars >= 4 ? 12 : 7;
   const layer = document.createElement('div');
   layer.className = 'vfx-celebration-layer';
@@ -174,7 +211,7 @@ export function triggerStarCelebration({ stars = 3, vaultReceipt = null } = {}) 
     layer.appendChild(p);
   }
 
-  if (vaultReceipt && vaultBtn) {
+  if (vaultReceipt && vaultReceipt.deposited > 0 && vaultBtn) {
     setTimeout(() => {
       vaultBtn.classList.remove('vault-pulse');
       void vaultBtn.offsetWidth;
@@ -194,7 +231,7 @@ export function triggerStarCelebration({ stars = 3, vaultReceipt = null } = {}) 
 }
 
 // =========================================================
-// Zero-Latency Static MP3 + Cached TTS Playback
+// Zero-Latency Static MP3 + Dedicated Pure-TTS v6 Playback
 // =========================================================
 
 function revokeCurrentBlobUrl() {
@@ -203,6 +240,22 @@ function revokeCurrentBlobUrl() {
       URL.revokeObjectURL(currentBlobUrl);
     } catch {}
     currentBlobUrl = null;
+  }
+}
+
+async function isValidAudioBlob(blob) {
+  if (!blob || blob.size < 400) return false;
+  try {
+    const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+    // Valid MP3
+    if (isValidMp3Bytes(head)) return true;
+    // Valid RIFF/WAVE
+    if (head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46) return true;
+    // Valid OggS
+    if (head[0] === 0x4f && head[1] === 0x67 && head[2] === 0x67 && head[3] === 0x53) return true;
+    return false;
+  } catch {
+    return false;
   }
 }
 
@@ -215,20 +268,36 @@ function restoreBlob(stored) {
   return null;
 }
 
+function buildDynamicCacheKey(state, activeVoice, cleanText) {
+  const ttsModel = normalizeTtsModel(state?.openrouter?.ttsModel || DEFAULT_TTS_MODEL);
+  return `v6tts:${ttsModel}:${activeVoice}:${cleanText.toLowerCase()}`;
+}
+
 async function persistAudioBlob(cacheKey, blob) {
   memAudioCache.set(cacheKey, blob);
   try {
     const bytes = await blob.arrayBuffer();
-    await setCachedAudio(cacheKey, { bytes, mime: blob.type || 'audio/wav' });
+    await setCachedAudio(cacheKey, { bytes, mime: blob.type || 'audio/mpeg' });
   } catch {}
 }
 
 async function lookupCachedBlob(cacheKey) {
-  if (memAudioCache.has(cacheKey)) return memAudioCache.get(cacheKey);
+  if (memAudioCache.has(cacheKey)) {
+    const mem = memAudioCache.get(cacheKey);
+    if (await isValidAudioBlob(mem)) return mem;
+    memAudioCache.delete(cacheKey);
+  }
   const stored = await getCachedAudio(cacheKey);
   const blob = restoreBlob(stored);
-  if (blob) memAudioCache.set(cacheKey, blob);
-  return blob;
+  if (blob) {
+    if (await isValidAudioBlob(blob)) {
+      memAudioCache.set(cacheKey, blob);
+      return blob;
+    }
+    // Auto-purge corrupted cache entry
+    deleteCachedAudio(cacheKey).catch(() => {});
+  }
+  return null;
 }
 
 export function resolveActiveVoice(state, explicitVoice = null) {
@@ -270,6 +339,17 @@ export function stopSpeaking() {
   if ('speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();
+    } catch {}
+  }
+}
+
+export function stopAllAudioAndMic() {
+  stopSpeaking();
+  if (activeMicAbort) {
+    const fn = activeMicAbort;
+    activeMicAbort = null;
+    try {
+      fn();
     } catch {}
   }
 }
@@ -333,10 +413,19 @@ function playAudioUrlAtRate(srcUrl, playbackRate, expectedSession) {
 
 function playBlobAtRate(blob, playbackRate, expectedSession) {
   if (expectedSession !== speakSessionId) return Promise.resolve(false);
-  const typedBlob = blob.type ? blob : new Blob([blob], { type: 'audio/wav' });
+  const typedBlob = blob.type ? blob : new Blob([blob], { type: 'audio/mpeg' });
   revokeCurrentBlobUrl();
   currentBlobUrl = URL.createObjectURL(typedBlob);
   return playAudioUrlAtRate(currentBlobUrl, playbackRate, expectedSession);
+}
+
+// Overlap-free playback for child's own recorded WAV blob URL
+export function playRecordingBlobUrl(url) {
+  if (!url) return Promise.resolve(false);
+  stopSpeaking();
+  const mySession = speakSessionId;
+  ensureAudioCtx();
+  return playAudioUrlAtRate(url, 1.0, mySession);
 }
 
 export function speakBrowserTTS(text, rate = 1.0, expectedSession = null) {
@@ -380,11 +469,11 @@ function hasStaticMp3(voice, hash) {
 
 export async function prefetchTextAudio(text, { state = null, voice = null, signal = undefined } = {}) {
   const clean = (text || '').trim();
-  if (!clean) return;
+  if (!clean) return false;
   const activeVoice = resolveActiveVoice(state, voice);
   const hash = hashAudioText(clean);
 
-  // Static MP3 already exists locally on CDN -> warm into RAM cache for 0ms instant play!
+  // 1. Static MP3 on CDN -> warm into RAM cache
   if (hasStaticMp3(activeVoice, hash)) {
     const staticKey = `static:${activeVoice}:${hash}`;
     if (!memAudioCache.has(staticKey)) {
@@ -392,38 +481,59 @@ export async function prefetchTextAudio(text, { state = null, voice = null, sign
         const resp = await fetch(`./assets/audio/${activeVoice}/${hash}.mp3`, { signal });
         if (resp.ok) {
           const b = await resp.blob();
-          if (b.size > 200) memAudioCache.set(staticKey, b);
+          if (await isValidAudioBlob(b)) {
+            memAudioCache.set(staticKey, b);
+            return true;
+          }
         }
-      } catch {}
+      } catch {
+        return false;
+      }
     }
-    return;
+    return true;
   }
 
-  if (!state?.openrouter?.apiKey) return;
-  const cacheKey = `${activeVoice}:v5:${clean.toLowerCase()}`;
+  if (!state?.openrouter?.apiKey) return false;
+  const cacheKey = buildDynamicCacheKey(state, activeVoice, clean);
   const existing = await lookupCachedBlob(cacheKey);
-  if (existing) return;
+  if (existing) return true;
+
   try {
     const res = await synthesizeSpeechOpenRouter({ state, text: clean, voice: activeVoice, signal });
-    if (res?.blob && res.blob.size > 200) {
+    if (res?.blob && (await isValidAudioBlob(res.blob))) {
       await persistAudioBlob(cacheKey, res.blob);
+      return true;
     }
   } catch {}
+  return false;
 }
 
-// Pre-bake an array of sentences in parallel (used right during AI story/practice generation!)
-export async function prebakeAudioBatch(texts = [], { state = null, voice = null, timeoutMs = 6500 } = {}) {
+// Pre-bake an array of sentences with bounded concurrency (4 at a time)
+export async function prebakeAudioBatch(texts = [], { state = null, voice = null, timeoutMs = 16000 } = {}) {
   const unique = Array.from(new Set(texts.map((t) => (t || '').trim()).filter(Boolean)));
-  if (!unique.length || !state?.openrouter?.apiKey) return;
+  if (!unique.length || !state?.openrouter?.apiKey) {
+    return { total: unique.length, ready: 0, failed: unique.length };
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let ready = 0;
+  let cursor = 0;
+  const concurrency = Math.min(4, unique.length);
+
+  const worker = async () => {
+    while (cursor < unique.length && !ctrl.signal.aborted) {
+      const idx = cursor++;
+      const ok = await prefetchTextAudio(unique[idx], { state, voice, signal: ctrl.signal }).catch(() => false);
+      if (ok) ready += 1;
+    }
+  };
+
   try {
-    await Promise.allSettled(
-      unique.map((txt) => prefetchTextAudio(txt, { state, voice, signal: ctrl.signal }))
-    );
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
   } finally {
     clearTimeout(timer);
   }
+  return { total: unique.length, ready, failed: unique.length - ready };
 }
 
 export async function speakText(text, { state = null, voice = null, rate = 1.0, skipCache = false } = {}) {
@@ -438,10 +548,10 @@ export async function speakText(text, { state = null, voice = null, rate = 1.0, 
   const clampedRate = Math.max(0.5, Math.min(1.2, Number(rate) || 1.0));
   const activeVoice = resolveActiveVoice(state, voice);
   const hash = hashAudioText(clean);
-  const cacheKey = `${activeVoice}:v5:${clean.toLowerCase()}`;
+  const cacheKey = buildDynamicCacheKey(state, activeVoice, clean);
 
   try {
-    // 1. Instant Static Pre-baked MP3 (Single-path Blob fetch -> RAM cache -> play, with 1 retry for iPad Safari!)
+    // 1. Instant Static Pre-baked Azure MP3
     if (!skipCache && hasStaticMp3(activeVoice, hash)) {
       const staticKey = `static:${activeVoice}:${hash}`;
       let blob = memAudioCache.get(staticKey);
@@ -451,7 +561,7 @@ export async function speakText(text, { state = null, voice = null, rate = 1.0, 
           const resp = await fetch(staticUrl, { signal: controller.signal });
           if (resp.ok) {
             const fetched = await resp.blob();
-            if (fetched && fetched.size > 300) {
+            if (await isValidAudioBlob(fetched)) {
               blob = fetched;
               memAudioCache.set(staticKey, blob);
             }
@@ -471,17 +581,18 @@ export async function speakText(text, { state = null, voice = null, rate = 1.0, 
       }
     }
 
-    // 2. Cached AI-generated clip (Memory / IndexedDB)
+    // 2. Validated v6 Dedicated-TTS Cache (Memory / IndexedDB)
     if (!skipCache) {
       const cachedBlob = await lookupCachedBlob(cacheKey);
       if (mySession !== speakSessionId) return { source: 'aborted', error: '' };
       if (cachedBlob) {
+        ensureAudioCtx();
         const ok = await playBlobAtRate(cachedBlob, clampedRate, mySession);
         if (ok) return { source: 'cache', error: '' };
       }
     }
 
-    // 3. Live OpenRouter Synthesis (for fresh AI words/stories)
+    // 3. Dedicated OpenRouter Pure-TTS (/api/v1/audio/speech)
     let apiError = '';
     if (state?.openrouter?.apiKey) {
       setLoadingIndicator(true, '正在合成真人語音...');
@@ -497,17 +608,24 @@ export async function speakText(text, { state = null, voice = null, rate = 1.0, 
         return { source: 'aborted', error: '' };
       }
 
-      if (res?.blob && res.blob.size > 200) {
+      if (res?.blob && (await isValidAudioBlob(res.blob))) {
         await persistAudioBlob(cacheKey, res.blob);
         if (mySession !== speakSessionId) return { source: 'aborted', error: '' };
-        const ok = await playBlobAtRate(res.blob, clampedRate, mySession);
-        if (ok) return { source: res.source || 'openrouter-audio', error: '' };
+        ensureAudioCtx();
+        let ok = await playBlobAtRate(res.blob, clampedRate, mySession);
+        if (!ok && mySession === speakSessionId) {
+          await new Promise((r) => setTimeout(r, 90));
+          ensureAudioCtx();
+          ok = await playBlobAtRate(res.blob, clampedRate, mySession);
+        }
+        if (ok) return { source: res.source || 'openrouter-tts', model: res.model || '', error: '' };
         apiError = '瀏覽器播放失敗';
       } else if (res?.error) {
         apiError = res.error;
       }
     }
 
+    // 4. Last-resort offline fallback
     if (mySession !== speakSessionId) return { source: 'aborted', error: '' };
     await speakBrowserTTS(clean, clampedRate, mySession);
     return { source: 'browser', error: apiError };
@@ -525,7 +643,6 @@ export async function speakText(text, { state = null, voice = null, rate = 1.0, 
 
 // =========================================================
 // Crash-Free Single-Context 16kHz PCM WAV Recorder + Anti-Shout Physics
-// Eliminates dual-mic deadlock & mp4 incompatibilities on iPadOS!
 // =========================================================
 
 function downsampleBuffer(buffer, inputSampleRate, targetSampleRate = 16000) {
@@ -571,7 +688,6 @@ function analyzeSpeechAcoustics(samples16k, sampleRate = 16000) {
     if (a > peakAbs) peakAbs = a;
   }
 
-  // Analyze in 20ms frames (320 samples @ 16kHz)
   const frameSize = Math.round(sampleRate * 0.02);
   const frameRms = [];
   let voicedFrames = 0;
@@ -601,7 +717,6 @@ function analyzeSpeechAcoustics(samples16k, sampleRate = 16000) {
   const sortedRms = [...frameRms].sort((a, b) => a - b);
   const rmsP90 = sortedRms.length ? sortedRms[Math.floor(sortedRms.length * 0.9)] : 0;
 
-  // Estimate distinct syllable energy peaks (>= 100ms apart)
   let syllablePeaks = 0;
   let lastPeakFrame = -8;
   for (let f = 1; f + 1 < frameRms.length; f++) {
@@ -618,7 +733,6 @@ function analyzeSpeechAcoustics(samples16k, sampleRate = 16000) {
   if (voicedDurationSec >= 0.2 && syllablePeaks === 0) syllablePeaks = 1;
 
   const isSilent = voicedDurationSec < 0.16 || peakAbs < 0.02;
-  // Shouting into iPad mic causes severe clipping (>2.4% of voiced samples hitting >=0.93) or sustained saturated RMS
   const isShouting = !isSilent && (clipRatio > 0.024 || (peakAbs >= 0.98 && rmsP90 > 0.48 && clipRatio > 0.01));
 
   return {
@@ -656,8 +770,8 @@ function encodeMono16kWav(samples16k, { normalize = true, peakAbs = 0.5 } = {}) 
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // Mono
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true);
@@ -686,7 +800,7 @@ function arrayBufferToBase64(buf) {
 }
 
 export async function startMicRecording({ onLevel, maxSeconds = 8, onAutoStop = null } = {}) {
-  stopSpeaking();
+  stopAllAudioAndMic();
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     throw new Error('此瀏覽器不支援麥克風錄音（請在 HTTPS 或主畫面圖示開啟）。');
   }
@@ -716,7 +830,7 @@ export async function startMicRecording({ onLevel, maxSeconds = 8, onAutoStop = 
   const sourceNode = ctx.createMediaStreamSource(stream);
   const processorNode = ctx.createScriptProcessor(4096, 1, 1);
   const silentGain = ctx.createGain();
-  silentGain.gain.value = 0; // Prevent speaker feedback loop!
+  silentGain.gain.value = 0;
 
   const rawChunks = [];
   let totalRawLen = 0;
@@ -764,10 +878,21 @@ export async function startMicRecording({ onLevel, maxSeconds = 8, onAutoStop = 
     } catch {}
   };
 
+  const abort = () => {
+    if (stopped) return;
+    stopped = true;
+    if (autoStopTimer) clearTimeout(autoStopTimer);
+    if (activeMicAbort === abort) activeMicAbort = null;
+    if (onLevel) onLevel(0, false);
+    cleanupHardware();
+  };
+  activeMicAbort = abort;
+
   const stop = async () => {
     if (stopped) return null;
     stopped = true;
     if (autoStopTimer) clearTimeout(autoStopTimer);
+    if (activeMicAbort === abort) activeMicAbort = null;
     if (onLevel) onLevel(0, false);
     cleanupHardware();
 
@@ -802,11 +927,8 @@ export async function startMicRecording({ onLevel, maxSeconds = 8, onAutoStop = 
   };
 
   autoStopTimer = setTimeout(() => {
-    if (!stopped) {
-      if (onAutoStop) onAutoStop();
-      else stop();
-    }
-  }, maxSeconds * 1000);
+    if (!stopped && onAutoStop) onAutoStop();
+  }, Math.max(2000, maxSeconds * 1000));
 
-  return { stop, cancel: () => { stopped = true; cleanupHardware(); }, mimeType: 'audio/wav' };
+  return { stop, abort };
 }

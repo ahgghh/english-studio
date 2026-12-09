@@ -1,12 +1,13 @@
 // =========================================================
-// Module 2: Word Spelling V4 (100% Synced with Unit Level + Active 12-Word Batch)
-// - Zero iPad autocorrect spoilers! Guided tiles (Lv.1 default) or Full QWERTY (Lv.2/Lv.3 default)
-// - Can practice 6 words per round & immediately swap to the remaining 6 words of the 12-word batch!
+// Module 2: Word Spelling V5 (Synced with Unit Level + Active 12-Word Batch)
+// - Plural/tense-safe blanking (fixes pancake/pancakes spoiler)
+// - Using "fill-one-letter" hint marks word as assisted (no free unaided 5★!)
+// - Progress-Delta Star System v2 + clean keydown listener unmount hook
 // =========================================================
 
 import { PHONEME_HINTS } from '../curriculum/phonics.js';
 import { getUnitWords } from '../curriculum/units.js';
-import { playSfx, prefetchTextAudio, speakText, triggerStarCelebration } from '../audio.js';
+import { playSfx, prefetchTextAudio, speakText, stopSpeaking, triggerStarCelebration } from '../audio.js';
 import {
   markWordHeard,
   markWordTricky,
@@ -14,7 +15,7 @@ import {
   recordUnitSkillScore,
   saveState
 } from '../storage.js';
-import { accuracyToStars } from './soundEar.js';
+import { accuracyToStars, blankWordInExample } from './soundEar.js';
 
 function shuffle(arr) {
   const copy = [...arr];
@@ -55,15 +56,16 @@ export function renderWordSpelling(
     unit,
     level = 'lv1',
     activePack = null,
-    roundHalf = 0, // 0 = first 6 words, 1 = second 6 words of the 12-word cohort!
+    roundHalf = 0,
     renderStarsHtml,
     onFinishUnitSkill,
     onNextSkill
   }
 ) {
-  const voice = kid.voice || 'coral';
+  const getVoice = () => kid.voice || 'coral';
   const all12 = activePack?.words?.length ? activePack.words : getUnitWords(unit, level);
   const batchLabel = activePack?.batchLabel || '課本標準 12 字';
+  const batchId = activePack?.batchId || 'builtin';
 
   const sliceStart = roundHalf === 1 && all12.length > 6 ? 6 : 0;
   const sliceWords = all12.slice(sliceStart, sliceStart + 6);
@@ -75,11 +77,12 @@ export function renderWordSpelling(
   let missedCurrent = false;
   let firstTryCount = 0;
   let missedWords = [];
-  let hintStage = 0; // 0 = hidden, 1 = useful phonics clue, 2 = reveal 1 letter
+  let hintStage = 0;
   let kbMode = level === 'lv1' ? 'guided' : kid.defaultKeyboard || 'qwerty';
   let guidedKeys = buildGuidedKeys(words[0].word);
   let finished = false;
   let finalScore = null;
+  let introTimer = null;
 
   function activeExample(item) {
     return item.example || item.easyExample || '';
@@ -91,7 +94,7 @@ export function renderWordSpelling(
     if (!ex) return;
     setTimeout(() => {
       if (document.body.contains(container) && !finished && words[idx]?.word === item.word) {
-        prefetchTextAudio(ex, { state, voice }).catch(() => {});
+        prefetchTextAudio(ex, { state, voice: getVoice() }).catch(() => {});
       }
     }, 220);
   }
@@ -100,9 +103,7 @@ export function renderWordSpelling(
     const target = item.word.toLowerCase();
     const chunks = Array.isArray(item.chunks) && item.chunks.length ? item.chunks : target.split('');
     const keyChunk = chunks.find((c) => c.length >= 2 && PHONEME_HINTS[c]) || chunks.find((c) => PHONEME_HINTS[c]);
-    const shortCue = keyChunk
-      ? (PHONEME_HINTS[keyChunk].cue || '').split('：')[0]
-      : '';
+    const shortCue = keyChunk ? (PHONEME_HINTS[keyChunk].cue || '').split('：')[0] : '';
     const firstPart = chunks[0] && chunks[0].length === 2 ? `「${chunks[0]}」` : `「${target[0]}」`;
     const lastCh = target[target.length - 1];
     if (shortCue) {
@@ -162,14 +163,14 @@ export function renderWordSpelling(
         markWordTricky(state, kid.id, item.word, false);
       }
       playSfx('ok');
-      speakText(item.word, { state, voice, rate: 0.94 });
+      speakText(item.word, { state, voice: getVoice(), rate: 0.94 });
     } else {
       missedCurrent = true;
       if (!missedWords.includes(item.word)) missedWords.push(item.word);
       markWordTricky(state, kid.id, item.word, true);
       recordTrickyItem(state, kid.id, `拼字：${item.word}`, 1);
       playSfx('miss');
-      speakText(item.word, { state, voice, rate: 0.75 });
+      speakText(item.word, { state, voice: getVoice(), rate: 0.75 });
     }
     render();
   }
@@ -198,20 +199,36 @@ export function renderWordSpelling(
     if (idx + 1 < words.length) {
       loadWord(idx + 1);
       render();
-      setTimeout(() => speakText(words[idx].word, { state, voice, rate: 1.0 }), 180);
+      setTimeout(() => speakText(words[idx].word, { state, voice: getVoice(), rate: 1.0 }), 180);
     } else {
       window.removeEventListener('keydown', onHardwareKey);
       const stars = accuracyToStars(firstTryCount, words.length);
       finalScore = recordUnitSkillScore(state, kid.id, unit.id, 'spell', stars, {
         unitCode: unit.code,
         level,
-        batchLabel
+        batchLabel,
+        batchId
       });
       finished = true;
-      playSfx(finalScore.vaultReceipt?.newlyUnlocked?.length ? 'milestone' : stars === 5 ? 'star5' : 'vault');
+      if (stars === 0) {
+        playSfx('miss');
+      } else {
+        playSfx(
+          finalScore.masteryBonus || finalScore.vaultReceipt?.newlyUnlocked?.length
+            ? 'milestone'
+            : stars === 5
+            ? 'star5'
+            : 'vault'
+        );
+      }
       if (onFinishUnitSkill) onFinishUnitSkill();
       render();
-      triggerStarCelebration({ stars, vaultReceipt: finalScore.vaultReceipt });
+      if (finalScore.delta > 0 || finalScore.masteryBonus) {
+        triggerStarCelebration({
+          stars: Math.max(stars, finalScore.masteryBonus ? 5 : stars),
+          vaultReceipt: finalScore.vaultReceipt || finalScore.masteryBonus?.receipt
+        });
+      }
     }
   }
 
@@ -220,7 +237,47 @@ export function renderWordSpelling(
 
     if (finished && finalScore) {
       const receipt = finalScore.vaultReceipt;
+      const mb = finalScore.masteryBonus;
       const otherHalf = roundHalf === 0 && all12.length > 6 ? 1 : 0;
+
+      let statusBanner = '';
+      if (finalScore.status === 'earned' && receipt) {
+        statusBanner = `
+          <div class="vault-receipt-banner">
+            <span class="vault-receipt-icon">★</span>
+            <div>
+              <strong>+${receipt.deposited} 顆星已存入「${kid.name} 的星星時光金庫」！${
+                finalScore.prevBest > 0 ? `（進步 ${finalScore.prevBest}★ → ${finalScore.best}★）` : ''
+              }</strong>
+              <div style="font-size:0.82rem; color:var(--ink-secondary);">歷史總累積：${receipt.lifetime} ★${
+                receipt.newlyUnlocked?.length
+                  ? ` ｜ 🎉 解鎖新紀念章：【${receipt.newlyUnlocked.map((m) => m.title).join('、')}】`
+                  : ''
+              }</div>
+            </div>
+          </div>`;
+      } else if (finalScore.status === 'repeat') {
+        statusBanner = `
+          <div class="result-panel good" style="background:var(--bg-page); border-color:var(--border);">
+            這關你已經拿過最高 <strong>${finalScore.best} ★</strong> 囉！這次是很紮實的複習；想賺新星星可以前往 STEP 03 開口挑戰，或換 AI 新詞組！
+          </div>`;
+      } else {
+        statusBanner = `
+          <div class="result-panel retry">
+            這次獨立拼對的字還不夠拿星星，把下面標記的字再多聽幾次，下次一定能拿下高星！
+          </div>`;
+      }
+
+      const masteryBanner = mb
+        ? `<div class="mastery-bonus-banner">
+             <span>🏅</span>
+             <div>
+               <strong>解鎖「${mb.label}」！額外獎勵 +${mb.stars} ★ 已存入時光金庫！</strong>
+               <div style="font-size:0.8rem; color:var(--ink-secondary);">本階聽音、拼寫、開口三關全達 4★ 以上！</div>
+             </div>
+           </div>`
+        : '';
+
       container.innerHTML = `
         <div class="stage-wrap">
           <div class="card practice-card">
@@ -228,34 +285,21 @@ export function renderWordSpelling(
             <h2 style="margin:0;">本次拼寫成績</h2>
             <div>${renderStarsHtml(finalScore.earned, 'lg')}</div>
             <div style="font-size:1.08rem; font-weight:700;">
-              一次拼對 ${firstTryCount} / ${words.length} 個單字（本輪獲得 ${finalScore.earned} 顆星${
+              一次獨立拼對 ${firstTryCount} / ${words.length} 個單字（本輪獲得 ${finalScore.earned} 顆星${
         finalScore.improved ? `・刷新 ${lvlBadge} 紀錄！` : ''
       }）
             </div>
-            ${
-              receipt
-                ? `<div class="vault-receipt-banner">
-                     <span class="vault-receipt-icon">★</span>
-                     <div>
-                       <strong>+${receipt.deposited} 顆星已永久存入「${kid.name} 的星星時光金庫」！</strong>
-                       <div style="font-size:0.82rem; color:var(--ink-secondary);">歷史總累積：${receipt.lifetime} ★${
-                    receipt.newlyUnlocked?.length
-                      ? ` ｜ 🎉 解鎖新紀念章：【${receipt.newlyUnlocked.map((m) => m.title).join('、')}】`
-                      : ''
-                  }</div>
-                     </div>
-                   </div>`
-                : ''
-            }
+            ${statusBanner}
+            ${masteryBanner}
             ${
               missedWords.length
                 ? `<div class="result-panel retry">
-                     <strong>本次拼錯過的單字（點一下再聽）：</strong>
+                     <strong>本次需要多練習的單字（點一下再聽）：</strong>
                      <div class="unit-banner-words" style="justify-content:center; margin-top:10px;">
                        ${missedWords.map((w) => `<button class="word-pill" data-say="${w}">🔊 ${w}</button>`).join('')}
                      </div>
                    </div>`
-                : `<div class="result-panel good">全部一次拼寫正確！已經能把聽到的發音轉成正確字母了。</div>`
+                : `<div class="result-panel good">全部一次獨立拼寫正確！已經能把聽到的發音轉成正確字母了。</div>`
             }
             <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
               <button class="btn btn-secondary" id="btn-back-unit">← 返回單字牆／換 AI 新詞組</button>
@@ -270,7 +314,7 @@ export function renderWordSpelling(
         </div>
       `;
       container.querySelectorAll('[data-say]').forEach((b) => {
-        b.addEventListener('click', () => speakText(b.dataset.say, { state, voice, rate: 0.75 }));
+        b.addEventListener('click', () => speakText(b.dataset.say, { state, voice: getVoice(), rate: 0.75 }));
       });
       container.querySelector('#btn-back-unit')?.addEventListener('click', () => onNextSkill('unit'));
       container.querySelector('#btn-other-half')?.addEventListener('click', () => {
@@ -294,7 +338,7 @@ export function renderWordSpelling(
     const target = item.word.toLowerCase();
     const exText = activeExample(item);
     const pct = Math.round(((idx + (checkedState?.ok ? 1 : 0)) / words.length) * 100);
-    const blankedSentence = exText.replace(new RegExp(`\\b${item.word}\\b`, 'i'), '_______');
+    const blankedSentence = blankWordInExample(exText, item.word);
 
     const boxesHtml = target
       .split('')
@@ -352,7 +396,7 @@ export function renderWordSpelling(
           </div>
         </div>
 
-        <div class="parent-tip-strip"><strong>陪練提示</strong><span>鼓勵孩子先唸一次聲音再一個音素一個音素拼出來，卡關時可點下方「看音素提示」。</span></div>
+        <div class="parent-tip-strip"><strong>陪練提示</strong><span>鼓勵孩子先唸一次聲音再一個音素一個音素拼出來，卡關時可點下方「看拼字小提示」。</span></div>
 
         <div class="card practice-card">
           <div>
@@ -396,7 +440,7 @@ export function renderWordSpelling(
               ? `<div class="result-panel good">
                    <div style="font-family:var(--font-en); font-size:1.5rem; font-weight:800; color:var(--success);">${item.word}</div>
                    ${exText ? `<div style="font-size:0.95rem; color:var(--ink-secondary); margin:4px 0 12px;">${exText}</div>` : ''}
-                   <button class="btn btn-primary" id="btn-next-word">${idx + 1 >= words.length ? '存入星星並看成績 →' : '下一個單字 →'}</button>
+                   <button class="btn btn-primary" id="btn-next-word">${idx + 1 >= words.length ? '記錄星星並看成績 →' : '下一個單字 →'}</button>
                  </div>`
               : checkedState && !checkedState.ok
               ? `<div class="result-panel retry">
@@ -414,18 +458,19 @@ export function renderWordSpelling(
       b.addEventListener('click', () => {
         kbMode = b.dataset.kbmode;
         kid.defaultKeyboard = kbMode;
-        saveState(state);
+        kid.updatedAt = Date.now();
+        saveState(state, { changedKidId: kid.id });
         playSfx('tap');
         render();
       });
     });
 
-    container.querySelector('#btn-spell-play')?.addEventListener('click', () => speakText(item.word, { state, voice, rate: 1.0 }));
-    container.querySelector('#btn-spell-slow')?.addEventListener('click', () => speakText(item.word, { state, voice, rate: 0.75 }));
-    container.querySelector('#btn-spell-xslow')?.addEventListener('click', () => speakText(item.word, { state, voice, rate: 0.5 }));
-    container.querySelector('#btn-spell-sent')?.addEventListener('click', () => speakText(exText, { state, voice, rate: 1.0 }));
-    container.querySelector('#btn-spell-sent-slow')?.addEventListener('click', () => speakText(exText, { state, voice, rate: 0.75 }));
-    container.querySelector('#btn-spell-sent-xslow')?.addEventListener('click', () => speakText(exText, { state, voice, rate: 0.5 }));
+    container.querySelector('#btn-spell-play')?.addEventListener('click', () => speakText(item.word, { state, voice: getVoice(), rate: 1.0 }));
+    container.querySelector('#btn-spell-slow')?.addEventListener('click', () => speakText(item.word, { state, voice: getVoice(), rate: 0.75 }));
+    container.querySelector('#btn-spell-xslow')?.addEventListener('click', () => speakText(item.word, { state, voice: getVoice(), rate: 0.5 }));
+    container.querySelector('#btn-spell-sent')?.addEventListener('click', () => speakText(exText, { state, voice: getVoice(), rate: 1.0 }));
+    container.querySelector('#btn-spell-sent-slow')?.addEventListener('click', () => speakText(exText, { state, voice: getVoice(), rate: 0.75 }));
+    container.querySelector('#btn-spell-sent-xslow')?.addEventListener('click', () => speakText(exText, { state, voice: getVoice(), rate: 0.5 }));
 
     container.querySelector('#btn-show-hint')?.addEventListener('click', () => {
       hintStage = 1;
@@ -435,8 +480,10 @@ export function renderWordSpelling(
 
     container.querySelector('#btn-fill-one-letter')?.addEventListener('click', () => {
       hintStage = 2;
+      // Using letter-reveal hint counts as assisted (prevents farming unaided 5★!)
+      missedCurrent = true;
+      if (!missedWords.includes(item.word)) missedWords.push(item.word);
       if (typed.length < target.length) {
-        // Fix any wrong prefix or fill the next correct letter!
         const nextIdx = typed.findIndex((ch, i) => ch !== target[i]);
         if (nextIdx !== -1) {
           typed = typed.slice(0, nextIdx);
@@ -466,9 +513,15 @@ export function renderWordSpelling(
 
   prefetchCurrentExample();
   render();
-  setTimeout(() => {
+  introTimer = setTimeout(() => {
     if (document.body.contains(container) && words[0]) {
-      speakText(words[0].word, { state, voice, rate: 1.0 });
+      speakText(words[0].word, { state, voice: getVoice(), rate: 1.0 });
     }
   }, 220);
+
+  return function cleanup() {
+    if (introTimer) clearTimeout(introTimer);
+    window.removeEventListener('keydown', onHardwareKey);
+    stopSpeaking();
+  };
 }

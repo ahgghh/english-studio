@@ -1,18 +1,29 @@
 // =========================================================
-// Module 1: Sound & Ear V4 (100% Synced with Unit Level + Active 12-Word Batch)
-// - Tests phonics chunk blending + minimal-pair ear discrimination on the active 12 words
-// - Marks heard & tricky words back onto the Unit 12-Word Tactile Wall
+// Module 1: Sound & Ear V5 (Synced with Unit Level + Active 12-Word Batch)
+// - Honest Star System v2 (0★ for <20% accuracy, progress-delta vault deposits, +2★ mastery bonus)
+// - Plural/tense-safe example blanking (never spoils answer like pancakes)
+// - Dynamic kid voice lookup + clean unmount hook
 // =========================================================
 
 import { classifyChunk } from '../curriculum/phonics.js';
 import { getUnitEarPairs, getUnitWords } from '../curriculum/units.js';
-import { playSfx, speakText, triggerStarCelebration } from '../audio.js';
+import { playSfx, speakText, stopSpeaking, triggerStarCelebration } from '../audio.js';
 import {
   markWordHeard,
   markWordTricky,
   recordTrickyItem,
   recordUnitSkillScore
 } from '../storage.js';
+
+function escapeRegExp(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function blankWordInExample(sentence, word) {
+  if (!sentence || !word) return sentence || '';
+  const re = new RegExp(`\\b${escapeRegExp(word)}(?:s|es|ed|ing)?\\b`, 'gi');
+  return sentence.replace(re, '_______');
+}
 
 function shuffle(arr) {
   const copy = [...arr];
@@ -43,14 +54,16 @@ function getSmartDistractor(chunks) {
   return 's';
 }
 
+// Anti-Farming Star System v2: requires >= 20% real correct answers to earn stars!
 export function accuracyToStars(correct, total) {
-  if (!total) return 1;
+  if (!total || correct <= 0) return 0;
   const ratio = correct / total;
   if (ratio >= 0.99) return 5;
-  if (ratio >= 0.82) return 4;
-  if (ratio >= 0.65) return 3;
-  if (ratio >= 0.45) return 2;
-  return 1;
+  if (ratio >= 0.8) return 4;
+  if (ratio >= 0.6) return 3;
+  if (ratio >= 0.4) return 2;
+  if (ratio >= 0.2) return 1;
+  return 0;
 }
 
 function adaptEarPairsForLevel(rawEarPairs, words, level) {
@@ -91,12 +104,12 @@ export function renderSoundEar(
     onNextSkill
   }
 ) {
-  const voice = kid.voice || 'coral';
+  const getVoice = () => kid.voice || 'coral';
   const sourceWords = activePack?.words?.length ? activePack.words : getUnitWords(unit, level);
   const rawEarPairs = activePack?.earPairs?.length ? activePack.earPairs : getUnitEarPairs(unit, level);
   const batchLabel = activePack?.batchLabel || '課本標準 12 字';
+  const batchId = activePack?.batchId || 'builtin';
 
-  // Prioritize any tricky words so practice reinforces weak spots!
   const prioritized = [...sourceWords].sort(
     (a, b) => (kid.trickyWords?.[b.word] || 0) - (kid.trickyWords?.[a.word] || 0)
   );
@@ -115,6 +128,7 @@ export function renderSoundEar(
   let wrongPickedOpt = '';
   let finished = false;
   let finalScore = null;
+  let introTimer = null;
 
   const wordLookup = Object.fromEntries(sourceWords.map((w) => [w.word.toLowerCase(), w]));
 
@@ -141,13 +155,29 @@ export function renderSoundEar(
     finalScore = recordUnitSkillScore(state, kid.id, unit.id, 'sound', stars, {
       unitCode: unit.code,
       level,
-      batchLabel
+      batchLabel,
+      batchId
     });
     finished = true;
-    playSfx(finalScore.vaultReceipt?.newlyUnlocked?.length ? 'milestone' : stars === 5 ? 'star5' : 'vault');
+    if (stars === 0) {
+      playSfx('miss');
+    } else {
+      playSfx(
+        finalScore.masteryBonus || finalScore.vaultReceipt?.newlyUnlocked?.length
+          ? 'milestone'
+          : stars === 5
+          ? 'star5'
+          : 'vault'
+      );
+    }
     if (onFinishUnitSkill) onFinishUnitSkill();
     render();
-    triggerStarCelebration({ stars, vaultReceipt: finalScore.vaultReceipt });
+    if (finalScore.delta > 0 || finalScore.masteryBonus) {
+      triggerStarCelebration({
+        stars: Math.max(stars, finalScore.masteryBonus ? 5 : stars),
+        vaultReceipt: finalScore.vaultReceipt || finalScore.masteryBonus?.receipt
+      });
+    }
   }
 
   function render() {
@@ -155,6 +185,45 @@ export function renderSoundEar(
 
     if (finished && finalScore) {
       const receipt = finalScore.vaultReceipt;
+      const mb = finalScore.masteryBonus;
+      let statusBanner = '';
+      if (finalScore.status === 'earned' && receipt) {
+        statusBanner = `
+          <div class="vault-receipt-banner">
+            <span class="vault-receipt-icon">★</span>
+            <div>
+              <strong>+${receipt.deposited} 顆星已存入「${kid.name} 的星星時光金庫」！${
+                finalScore.prevBest > 0 ? `（進步 ${finalScore.prevBest}★ → ${finalScore.best}★）` : ''
+              }</strong>
+              <div style="font-size:0.82rem; color:var(--ink-secondary);">歷史總累積：${receipt.lifetime} ★${
+                receipt.newlyUnlocked?.length
+                  ? ` ｜ 🎉 解鎖新紀念章：【${receipt.newlyUnlocked.map((m) => m.title).join('、')}】`
+                  : ''
+              }</div>
+            </div>
+          </div>`;
+      } else if (finalScore.status === 'repeat') {
+        statusBanner = `
+          <div class="result-panel good" style="background:var(--bg-page); border-color:var(--border);">
+            你已經在這關拿過最高 <strong>${finalScore.best} ★</strong> 囉！這次是很棒的實力複習；想賺新星星可以往下一關、升級 Lv.2/Lv.3，或按「AI 換新 12 單字」！
+          </div>`;
+      } else {
+        statusBanner = `
+          <div class="result-panel retry">
+            這次答對題數還不夠拿星星，別灰心！先回單字牆點開多聽幾次，再回來挑戰一定進步！
+          </div>`;
+      }
+
+      const masteryBanner = mb
+        ? `<div class="mastery-bonus-banner">
+             <span>🏅</span>
+             <div>
+               <strong>解鎖「${mb.label}」！額外獎勵 +${mb.stars} ★ 已存入時光金庫！</strong>
+               <div style="font-size:0.8rem; color:var(--ink-secondary);">本階聽音、拼寫、開口三關全達 4★ 以上！</div>
+             </div>
+           </div>`
+        : '';
+
       container.innerHTML = `
         <div class="stage-wrap">
           <div class="card practice-card">
@@ -166,21 +235,8 @@ export function renderSoundEar(
         finalScore.improved ? `・刷新 ${lvlBadge} 紀錄！` : ''
       }）
             </div>
-            ${
-              receipt
-                ? `<div class="vault-receipt-banner">
-                     <span class="vault-receipt-icon">★</span>
-                     <div>
-                       <strong>+${receipt.deposited} 顆星已永久存入「${kid.name} 的星星時光金庫」！</strong>
-                       <div style="font-size:0.82rem; color:var(--ink-secondary);">歷史總累積：${receipt.lifetime} ★${
-                    receipt.newlyUnlocked?.length
-                      ? ` ｜ 🎉 解鎖新紀念章：【${receipt.newlyUnlocked.map((m) => m.title).join('、')}】`
-                      : ''
-                  }</div>
-                     </div>
-                   </div>`
-                : ''
-            }
+            ${statusBanner}
+            ${masteryBanner}
             ${
               missedWords.length
                 ? `<div class="result-panel retry">
@@ -202,7 +258,7 @@ export function renderSoundEar(
         </div>
       `;
       container.querySelectorAll('[data-replay-missed]').forEach((b) => {
-        b.addEventListener('click', () => speakText(b.dataset.replayMissed, { state, voice, rate: 0.75 }));
+        b.addEventListener('click', () => speakText(b.dataset.replayMissed, { state, voice: getVoice(), rate: 0.75 }));
       });
       container.querySelector('#btn-back-unit')?.addEventListener('click', () => onNextSkill('unit'));
       container.querySelector('#btn-retry-sound')?.addEventListener('click', () => {
@@ -251,7 +307,7 @@ export function renderSoundEar(
           <div class="step-eyebrow-pill">前半場・音素積木拼讀（聽聲音，把發音積木照順序排好）</div>
           <div class="phonics-word-visual">
             <div class="phonics-meaning">${item.zh}</div>
-            ${exSent ? `<div class="phonics-context-en">${exSent.replace(new RegExp(`\\b${item.word}\\b`, 'i'), '_____')}</div>` : ''}
+            ${exSent ? `<div class="phonics-context-en">${blankWordInExample(exSent, item.word)}</div>` : ''}
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
             <button class="btn btn-primary" id="btn-hear-word">🔊 聽單字 1.0x</button>
@@ -304,7 +360,7 @@ export function renderSoundEar(
                      stepSolved
                        ? `<div style="margin-top:12px;">
                             <button class="btn btn-primary" id="btn-next-step">
-                              ${stepIdx + 1 >= totalSteps ? '存入星星並看成績 →' : '下一題 →'}
+                              ${stepIdx + 1 >= totalSteps ? '記錄星星並看成績 →' : '下一題 →'}
                             </button>
                           </div>`
                        : ''
@@ -336,20 +392,19 @@ export function renderSoundEar(
       </div>
     `;
 
-    // Bind events
     if (isBlend) {
       const item = blendWords[stepIdx];
       container.querySelector('#btn-hear-word')?.addEventListener('click', () => {
         markWordHeard(state, kid.id, item.word);
-        speakText(item.word, { state, voice, rate: 1.0 });
+        speakText(item.word, { state, voice: getVoice(), rate: 1.0 });
       });
       container.querySelector('#btn-hear-slow')?.addEventListener('click', () => {
         markWordHeard(state, kid.id, item.word);
-        speakText(item.word, { state, voice, rate: 0.75 });
+        speakText(item.word, { state, voice: getVoice(), rate: 0.75 });
       });
       container.querySelector('#btn-hear-xslow')?.addEventListener('click', () => {
         markWordHeard(state, kid.id, item.word);
-        speakText(item.word, { state, voice, rate: 0.5 });
+        speakText(item.word, { state, voice: getVoice(), rate: 0.5 });
       });
 
       container.querySelectorAll('[data-rm-slot]').forEach((slotBtn) => {
@@ -374,7 +429,6 @@ export function renderSoundEar(
           if (!tile || tile.used) return;
           if (placedIds.length >= item.chunks.length) return;
 
-          // Zero per-letter spoiler speech! Pure tactile tap SFX only.
           playSfx('tap');
           tile.used = true;
           placedIds.push(tid);
@@ -389,17 +443,16 @@ export function renderSoundEar(
                 markWordTricky(state, kid.id, item.word, false);
               }
               playSfx('ok');
-              speakText(item.word, { state, voice, rate: 0.95 });
+              speakText(item.word, { state, voice: getVoice(), rate: 0.95 });
             } else {
               missedThisStep = true;
               if (!missedWords.includes(item.word)) missedWords.push(item.word);
               markWordTricky(state, kid.id, item.word, true);
               recordTrickyItem(state, kid.id, `拼讀：${item.word}`, 1);
               playSfx('miss');
-              // Reset wrong placement gently after brief feedback
               tiles.forEach((t) => (t.used = false));
               placedIds = [];
-              speakText(item.word, { state, voice, rate: 0.75 });
+              speakText(item.word, { state, voice: getVoice(), rate: 0.75 });
             }
           }
           render();
@@ -408,13 +461,13 @@ export function renderSoundEar(
     } else {
       const q = earPairs[stepIdx - blendWords.length];
       container.querySelector('#btn-ear-play')?.addEventListener('click', () =>
-        speakText(q.target, { state, voice, rate: 1.0 })
+        speakText(q.target, { state, voice: getVoice(), rate: 1.0 })
       );
       container.querySelector('#btn-ear-slow')?.addEventListener('click', () =>
-        speakText(q.target, { state, voice, rate: 0.75 })
+        speakText(q.target, { state, voice: getVoice(), rate: 0.75 })
       );
       container.querySelector('#btn-ear-xslow')?.addEventListener('click', () =>
-        speakText(q.target, { state, voice, rate: 0.5 })
+        speakText(q.target, { state, voice: getVoice(), rate: 0.5 })
       );
 
       container.querySelectorAll('[data-ear]').forEach((choiceBtn) => {
@@ -431,7 +484,7 @@ export function renderSoundEar(
             }
             earMsg = `答對了！就是「${q.target}」—— ${q.hint}`;
             playSfx('ok');
-            speakText(q.target, { state, voice, rate: 0.95 });
+            speakText(q.target, { state, voice: getVoice(), rate: 0.95 });
           } else {
             missedThisStep = true;
             wrongPickedOpt = picked;
@@ -440,7 +493,7 @@ export function renderSoundEar(
             recordTrickyItem(state, kid.id, `聽辨：${q.target} vs ${picked}`, 1);
             earMsg = `差一點點！再點 0.75x 慢速仔細聽「${q.focusSound}」的差別喔！`;
             playSfx('miss');
-            speakText(q.target, { state, voice, rate: 0.75 });
+            speakText(q.target, { state, voice: getVoice(), rate: 0.75 });
           }
           render();
         });
@@ -460,19 +513,24 @@ export function renderSoundEar(
       if (stepIdx < blendWords.length) {
         setupBlend();
         render();
-        setTimeout(() => speakText(blendWords[stepIdx].word, { state, voice, rate: 1.0 }), 180);
+        setTimeout(() => speakText(blendWords[stepIdx].word, { state, voice: getVoice(), rate: 1.0 }), 180);
       } else {
         const nextQ = earPairs[stepIdx - blendWords.length];
         render();
-        setTimeout(() => speakText(nextQ.target, { state, voice, rate: 1.0 }), 180);
+        setTimeout(() => speakText(nextQ.target, { state, voice: getVoice(), rate: 1.0 }), 180);
       }
     });
   }
 
   render();
-  setTimeout(() => {
+  introTimer = setTimeout(() => {
     if (document.body.contains(container) && blendWords[0]) {
-      speakText(blendWords[0].word, { state, voice, rate: 1.0 });
+      speakText(blendWords[0].word, { state, voice: getVoice(), rate: 1.0 });
     }
   }, 220);
+
+  return function cleanup() {
+    if (introTimer) clearTimeout(introTimer);
+    stopSpeaking();
+  };
 }
